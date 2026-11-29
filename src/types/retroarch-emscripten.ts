@@ -4,6 +4,7 @@ export interface RetroArchEmscriptenModule extends EmscriptenModule {
   asm: any
   callMain: (args: string[]) => void
   canvas: HTMLCanvasElement
+  _cmd_set_volume?: (decibels: number) => void
 
   /**
    * The cheat related functions RetroArch exports, which are only available in cores built from

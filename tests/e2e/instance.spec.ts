@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { getAmplitude, launchWithTone } from './audio.ts'
 
 test.describe('instance methods', () => {
   test.beforeEach(async ({ page }) => {
@@ -185,6 +186,24 @@ test.describe('instance methods', () => {
 
     await pressAndWait('Enter', 1000)
     await expect(canvas).toHaveScreenshot('save-sram.png')
+  })
+
+  test('set volume', async ({ page }) => {
+    await launchWithTone(page)
+    await expect.poll(() => getAmplitude(page)).toBeGreaterThan(0.01)
+    const fullAmplitude = await getAmplitude(page)
+
+    await page.getByText('setVolume0.5', { exact: true }).click()
+    await expect.poll(async () => (await getAmplitude(page)) / fullAmplitude).toBeGreaterThan(0.45)
+    await expect.poll(async () => (await getAmplitude(page)) / fullAmplitude).toBeLessThan(0.55)
+
+    await page.getByText('setVolume0', { exact: true }).click()
+    await expect.poll(() => getAmplitude(page)).toBe(0)
+
+    await page.getByText('setVolume1', { exact: true }).click()
+    await expect.poll(() => getAmplitude(page)).toBeGreaterThan(0.01)
+
+    await page.getByText('exit', { exact: true }).click()
   })
 
   test('get status', async ({ page }) => {

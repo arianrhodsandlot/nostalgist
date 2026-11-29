@@ -57,19 +57,19 @@
   },
   "devDependencies": {
     "@arianrhodsandlot/vite-plus-config": "1.3.3",
-    "@astrojs/starlight": "0.42.6",
-    "@happy-dom/global-registrator": "20.14.6",
-    "@playwright/test": "1.64.0",
-    "@tsconfig/node-ts": "23.6.4",
+    "@astrojs/starlight": "0.43.2",
+    "@happy-dom/global-registrator": "21.0.4",
+    "@playwright/test": "1.65.1",
+    "@tsconfig/node-ts": "23.6.5",
     "@types/is-ci": "3.0.4",
-    "@types/node": "26.6.5",
+    "@types/node": "26.6.11",
     "@types/wicg-file-system-access": "2023.10.7",
-    "@zip.js/zip.js": "2.23.0",
-    "astro": "7.3.8",
+    "@zip.js/zip.js": "2.25.0",
+    "astro": "7.4.13",
     "ini": "7.0.0",
     "path-browserify": "1.0.1",
     "typescript": "7.0.2",
-    "vite-plus": "1.1.0"
+    "vite-plus": "1.8.0"
   },
   "devEngines": {
     "packageManager": {

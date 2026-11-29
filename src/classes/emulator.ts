@@ -13,6 +13,7 @@ import {
   updateStyle,
 } from '../libs/utils.ts'
 import { vendors } from '../libs/vendors.ts'
+import { volumeToDecibels } from '../libs/volume.ts'
 import type { NostalgistCheatInput, NostalgistCheatTarget } from '../types/nostalgist-options.ts'
 import type { RetroArchCommand } from '../types/retroarch-command.ts'
 import type { RetroArchEmscriptenModule } from '../types/retroarch-emscripten'
@@ -355,6 +356,16 @@ export class Emulator {
       const bytes = textEncoder.encode(`${msg}\n`)
       this.messageQueue.push([bytes, 0])
     }
+  }
+
+  setVolume(volume: number) {
+    const decibels = volumeToDecibels(volume)
+    const { Module } = this.getEmscripten()
+    const { _cmd_set_volume: setVolume } = Module
+    if (typeof setVolume !== 'function') {
+      throw new TypeError('this RetroArch build does not support setting volume')
+    }
+    setVolume(decibels)
   }
 
   setCheats(cheats: NostalgistCheatInput[]) {

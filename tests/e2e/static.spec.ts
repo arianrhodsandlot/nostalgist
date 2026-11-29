@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { getAmplitude, launchWithTone } from './audio.ts'
 
 test.describe('static methods', () => {
   test.beforeEach(async ({ page }) => {
@@ -83,6 +84,11 @@ test.describe('static methods', () => {
 
     // both RetroArch and the core were heard from, which is only knowable by having parsed their level tags
     expect(event.text()).toBe('onLog core,frontend')
+  })
+
+  test('launch with tone', async ({ page }) => {
+    await launchWithTone(page)
+    await expect.poll(() => getAmplitude(page)).toBeGreaterThan(0.01)
   })
 
   test('launch with an initial state', async ({ page }) => {

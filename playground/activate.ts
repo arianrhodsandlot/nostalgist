@@ -1,5 +1,6 @@
 import type { Nostalgist as Nostalgist_ } from '../src/index.ts'
 import { testSRAMDataUrl, testSRAMRomUrl, testStateDataUrl } from './constants.ts'
+import { createToneRom } from './tone.ts'
 
 let Nostalgist: typeof Nostalgist_
 let nostalgist: Nostalgist_
@@ -164,6 +165,13 @@ const handlers = {
         rom: 'pong1k.nes',
       })
     },
+
+    async launchWithTone() {
+      nostalgist = await Nostalgist.nes({
+        rom: { fileContent: createToneRom(), fileName: 'tone.nes' },
+        volume: 1,
+      })
+    },
   },
 
   instance: {
@@ -201,6 +209,12 @@ const handlers = {
     resize() {
       nostalgist.resize({ height: 400, width: 400 })
     },
+
+    setVolume1: setVolume(1),
+
+    'setVolume0.5': setVolume(0.5),
+
+    setVolume0: setVolume(0),
 
     async pressA() {
       await nostalgist.press('a')
@@ -242,6 +256,13 @@ const handlers = {
 async function fetchArrayBuffer(input) {
   const response = await fetch(input)
   return await response.arrayBuffer()
+}
+
+function setVolume(volume: number) {
+  return () => {
+    nostalgist.setVolume(volume)
+    console.info(`setVolume(${volume})`)
+  }
 }
 
 function renderButtons() {

@@ -26,6 +26,7 @@ title: API reference
 - [`resume`](/apis/resume)
 - [`exit`](/apis/exit)
 - [`resize`](/apis/resize)
+- [`setVolume`](/apis/set-volume)
 - [`press`](/apis/press)
 - [`screenshot`](/apis/screenshot)
 - [`getStatus`](/apis/get-status)
