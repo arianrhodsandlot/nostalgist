@@ -664,6 +664,14 @@ export class Nostalgist {
   }
 
   /**
+   * Set the running emulator's linear audio gain from 0 (silence) to 1 (original volume).
+   * @see {@link https://nostalgist.js.org/apis/set-volume/}
+   */
+  setVolume(volume: number) {
+    this.getEmulator().setVolume(volume)
+  }
+
+  /**
    * Replace every cheat with the given ones, and apply the enabled ones.
    *
    * Returns whether the cheats could be applied, which is `false` when the core does not support cheats.

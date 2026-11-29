@@ -39,6 +39,22 @@ await describe('nostalgist', async () => {
     Nostalgist.resetToDefault()
   })
 
+  await test('startup volume overrides decibels only when specified', async (t: TestContext) => {
+    for (const [volume, expected] of [
+      [undefined, -12],
+      [0, -Infinity],
+      [0.5, 20 * Math.log10(0.5)],
+      [1, 0],
+    ]) {
+      const nostalgist = await Nostalgist.nes({ retroarchConfig: { audio_volume: -12 }, rom: 'flappybird.nes', volume })
+      t.assert.strictEqual(nostalgist.getEmulatorOptions().retroarchConfig.audio_volume, expected)
+    }
+  })
+
+  await test('rejects invalid startup volume', async (t: TestContext) => {
+    await t.assert.rejects(Nostalgist.nes({ rom: 'flappybird.nes', volume: 2 }), RangeError)
+  })
+
   await test('Nostalgist.nes', async (t: TestContext) => {
     const nostalgist = await Nostalgist.nes('flappybird.nes')
 

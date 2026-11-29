@@ -1,6 +1,7 @@
 import { normalizeCheat } from '../libs/cheats.ts'
 import { getGlobalOptions } from '../libs/options.ts'
 import { generateValidFileName, getResult, merge } from '../libs/utils.ts'
+import { volumeToDecibels } from '../libs/volume.ts'
 import type { NostalgistCheat, NostalgistLogHandler, NostalgistOptions } from '../types/nostalgist-options.ts'
 import type { RetroArchEmscriptenModuleOptions } from '../types/retroarch-emscripten.ts'
 import { ResolvableFile, type ResolvableFileInput } from './resolvable-file.ts'
@@ -87,10 +88,13 @@ export class EmulatorOptions {
    * RetroArch config.
    * Not all options can make effects in browser.
    */
-  get retroarchConfig() {
-    const options = {}
+  get retroarchConfig(): NostalgistOptions['retroarchConfig'] {
+    const options: NostalgistOptions['retroarchConfig'] = {}
     merge(options, getGlobalOptions().retroarchConfig, this.nostalgistOptions.retroarchConfig)
-    return options as typeof this.nostalgistOptions.retroarchConfig
+    if (this.nostalgistOptions.volume !== undefined) {
+      options.audio_volume = volumeToDecibels(this.nostalgistOptions.volume)
+    }
+    return options
   }
 
   /**
@@ -133,6 +137,9 @@ export class EmulatorOptions {
 
   private constructor(options: NostalgistOptions) {
     this.nostalgistOptions = options
+    if (options.volume !== undefined) {
+      volumeToDecibels(options.volume)
+    }
 
     this.emscriptenModule = options.emscriptenModule ?? {}
     this.cheats = (options.cheats ?? []).map((cheat) => normalizeCheat(cheat))

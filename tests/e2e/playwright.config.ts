@@ -8,6 +8,6 @@ export default defineConfig({
   snapshotPathTemplate: '{testDir}/snapshots/{testFilePath}/{testName}/{arg}{ext}',
   testMatch: 'tests/e2e/**/*.spec.ts',
   updateSnapshots: 'missing',
-  use: { baseURL: 'http://localhost:5173/', headless: true },
+  use: { baseURL: 'http://localhost:5173/', channel: 'chrome', headless: true },
   webServer: { command: 'vp dev playground', cwd: '../..', port: 5173, reuseExistingServer: true },
 })
