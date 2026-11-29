@@ -214,9 +214,10 @@ export class EmulatorOptions {
       if (this.cache[field]) {
         const cache = EmulatorOptions.cacheStorage[field]
         const cacheKey: any = this.nostalgistOptions[field]
-        const cacheValue: any = this[field]
+        const cacheValue = this[field]
         if (isValidCacheKey(cacheKey) && cacheValue) {
-          cache.set(cacheKey, cacheValue)
+          const writableCache: Map<unknown, EmulatorOptions[typeof field]> = cache
+          writableCache.set(cacheKey, cacheValue)
         }
       }
     }
