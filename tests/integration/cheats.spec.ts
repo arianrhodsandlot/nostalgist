@@ -1,5 +1,27 @@
 import { describe, test, type TestContext } from 'node:test'
-import { normalizeCheat, parseCheatFile, resolveCheatTargets } from '../../src/libs/cheats.ts'
+import {
+  applyCheats,
+  normalizeCheat,
+  parseCheatFile,
+  resolveCheatTargets,
+  supportsCheats,
+} from '../../src/libs/cheats.ts'
+import type { RetroArchEmscriptenModule } from '../../src/types/retroarch-emscripten.ts'
+
+function createFakeModule(t: TestContext) {
+  const calls: string[] = []
+  const module = {
+    _cmd_cheat_apply_cheats: t.mock.fn(() => calls.push('apply')),
+    _cmd_cheat_realloc: t.mock.fn((size: number) => calls.push(`realloc ${size}`)),
+    _cmd_cheat_set_code: t.mock.fn((index: number, pointer: number) => calls.push(`set ${index} to ${pointer}`)),
+    _free: t.mock.fn((pointer: number) => calls.push(`free ${pointer}`)),
+    stringToNewUTF8: t.mock.fn((code: string) => {
+      calls.push(`alloc ${code}`)
+      return 100
+    }),
+  } as unknown as RetroArchEmscriptenModule
+  return { calls, module }
+}
 
 // shaped after the files in https://github.com/libretro/libretro-database/tree/master/cht
 const cheatFile = `cheats = 5
@@ -105,6 +127,37 @@ await describe('cheats', async () => {
       t.assert.deepStrictEqual(resolveCheatTargets(cheats, -1), [])
       t.assert.deepStrictEqual(resolveCheatTargets(cheats, 1.5), [])
       t.assert.deepStrictEqual(resolveCheatTargets([], 0), [])
+    })
+  })
+
+  await describe('supportsCheats', async () => {
+    await test('detects the cores built without the cheat functions', (t: TestContext) => {
+      t.assert.strictEqual(supportsCheats(createFakeModule(t).module), true)
+      t.assert.strictEqual(supportsCheats({} as RetroArchEmscriptenModule), false)
+    })
+  })
+
+  await describe('applyCheats', async () => {
+    await test('rebuilds the list, handing over each code and releasing it right away', (t: TestContext) => {
+      const { calls, module } = createFakeModule(t)
+      applyCheats(module, [normalizeCheat('AAA'), normalizeCheat('BBB')])
+      t.assert.deepStrictEqual(calls, [
+        'realloc 0',
+        'realloc 2',
+        'alloc AAA',
+        'set 0 to 100',
+        'free 100',
+        'alloc BBB',
+        'set 1 to 100',
+        'free 100',
+        'apply',
+      ])
+    })
+
+    await test('keeps a single slot so that the core gets reset when every cheat is removed', (t: TestContext) => {
+      const { calls, module } = createFakeModule(t)
+      applyCheats(module, [])
+      t.assert.deepStrictEqual(calls, ['realloc 0', 'realloc 1', 'apply', 'realloc 0'])
     })
   })
 })

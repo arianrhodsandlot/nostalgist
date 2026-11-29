@@ -1,8 +1,10 @@
 import { coreInfoMap } from '../constants/core-info.ts'
-import { keyboardCodeMap } from '../constants/keyboard-code-map.ts'
-import { normalizeCheat, resolveCheatTargets } from '../libs/cheats.ts'
+import { applyCheats, normalizeCheat, resolveCheatTargets, supportsCheats } from '../libs/cheats.ts'
 import { getEmscriptenModuleOverrides } from '../libs/emscripten.ts'
 import { importCoreJsAsESM } from '../libs/emulator-utils.ts'
+import { GlobalEventListeners } from '../libs/global-event-listeners.ts'
+import { updateKeyboardEventHandlers } from '../libs/keyboard-events.ts'
+import { retroarchKeyToKeyboardCode } from '../libs/keyboard.ts'
 import {
   checkIsAborted,
   delay,
@@ -21,19 +23,6 @@ import type { EmulatorOptions } from './emulator-options'
 import type { ResolvableFile } from './resolvable-file.ts'
 
 const { ini, path } = vendors
-
-const interactableElements = [
-  globalThis.HTMLAnchorElement,
-  globalThis.HTMLButtonElement,
-  globalThis.HTMLDetailsElement,
-  globalThis.HTMLInputElement,
-  globalThis.HTMLSelectElement,
-  globalThis.HTMLTextAreaElement,
-].filter(Boolean)
-
-function isInteractable(element?: EventTarget | null) {
-  return element && interactableElements.some((clazz) => element instanceof clazz)
-}
 
 type GameStatus = 'initial' | 'paused' | 'running' | 'terminated'
 type EmulatorEvent = 'beforeLaunch' | 'onLaunch'
@@ -60,7 +49,7 @@ export class Emulator {
   }
   private fileSystem: EmulatorFileSystem | undefined
   private gameStatus: GameStatus = 'initial'
-  private readonly globalDOMEventListeners = new Map<EventTarget, Record<string, EventListenerOrEventListenerObject>>()
+  private readonly globalEventListeners = new GlobalEventListeners()
 
   private readonly options: EmulatorOptions
   private pausedBeforeLaunch = false
@@ -154,7 +143,7 @@ export class Emulator {
       exit(statusCode)
     } catch {}
     JSEvents.removeAllEventListeners()
-    this.removeGlobalDOMEventListeners()
+    this.globalEventListeners.removeAll()
     if (this.blobUrlWasm !== undefined) {
       URL.revokeObjectURL(this.blobUrlWasm)
       this.blobUrlWasm = undefined
@@ -478,27 +467,7 @@ export class Emulator {
     }
 
     const configName = `input_player${player}_${button}`
-    const key = this.cachedKeyboardCodes.get(configName)
-    if (!key || key === 'nul') {
-      return
-    }
-    const { length } = key
-    // single letters
-    if (length === 1) {
-      return `Key${key.toUpperCase()}`
-    }
-    // f1, f2, f3...
-    if (key.startsWith('f') && (length === 2 || length === 3)) {
-      return key.toUpperCase()
-    }
-    // num1, num2, num3...
-    if (length === 4 && key.startsWith('num')) {
-      return `Numpad${key.at(-1)}`
-    }
-    if (length === 7 && key.startsWith('keypad')) {
-      return `Digit${key.at(-1)}`
-    }
-    return keyboardCodeMap[key] || ''
+    return retroarchKeyToKeyboardCode(this.cachedKeyboardCodes.get(configName))
   }
 
   private guessScreenshotFileName() {
@@ -538,32 +507,11 @@ export class Emulator {
       }
     }
 
-    this.updateKeyboardEventHandlers()
+    updateKeyboardEventHandlers(this.getEmscripten().JSEvents, this.options)
 
     // cheats can only reach the core once it's running
     if (this.enabledCheats.length > 0) {
       this.syncCheats()
-    }
-  }
-
-  private recordGlobalDOMEventListeners() {
-    for (const eventTarget of [globalThis, document]) {
-      eventTarget.addEventListener = (...args: [string, any]) => {
-        const [type, listener] = args
-        const value = this.globalDOMEventListeners.get(eventTarget) || {}
-        value[type] = listener
-        this.globalDOMEventListeners.set(eventTarget, value)
-        return EventTarget.prototype.addEventListener.apply(eventTarget, args)
-      }
-    }
-  }
-
-  private removeGlobalDOMEventListeners() {
-    for (const [eventTarget, eventListeners] of this.globalDOMEventListeners) {
-      for (const eventType in eventListeners) {
-        const listener = eventListeners[eventType]
-        eventTarget.removeEventListener(eventType, listener)
-      }
     }
   }
 
@@ -588,17 +536,14 @@ export class Emulator {
 
     installSetImmediatePolyfill()
 
-    this.recordGlobalDOMEventListeners()
+    this.globalEventListeners.record()
 
     if (this.options.multiDisc) {
       this.options.multiDiscIndex = 1
     }
 
     Module.callMain(raArgs)
-    for (const [eventTarget] of this.globalDOMEventListeners) {
-      // @ts-expect-error the `addEventListener` here is the modified one attached in `recordGlobalDOMEventListeners`
-      delete eventTarget.addEventListener
-    }
+    this.globalEventListeners.restore()
 
     signal?.addEventListener('abort', () => {
       this.exit()
@@ -757,51 +702,13 @@ export class Emulator {
   private async setupRaConfigFiles() {
     await this.fs.writeIni(EmulatorFileSystem.configPath, this.options.retroarchConfig)
     await this.fs.writeIni(EmulatorFileSystem.coreConfigPath, this.options.retroarchCoreConfig)
-    await this.setupRaShaderFiles()
+    await this.fs.writeShaderFiles(this.options.shader)
   }
 
-  private async setupRaShaderFiles() {
-    const { shader } = this.options
-    if (shader.length === 0) {
-      return
-    }
-    const glslpFiles = shader.filter((file) => file.name.endsWith('.glslp'))
-    if (glslpFiles.length === 0) {
-      return
-    }
-
-    for (const { name } of shader) {
-      if (!name) {
-        throw new Error('file name is required for shader')
-      }
-    }
-
-    const globalGlslpContent = glslpFiles
-      .map((file) => `#reference "${path.join(EmulatorFileSystem.shaderDirectory, file.name)}"`)
-      .join('\n')
-
-    await this.fs.writeFile(path.join(EmulatorFileSystem.configDirectory, 'global.glslp'), globalGlslpContent)
-
-    await Promise.all(
-      shader.map(async (resolvable) => {
-        const directory =
-          resolvable.extension === '.glslp'
-            ? EmulatorFileSystem.shaderDirectory
-            : path.join(EmulatorFileSystem.shaderDirectory, 'shaders')
-        await this.fs.writeFile(path.join(directory, resolvable.name), resolvable)
-      }),
-    )
-  }
-
-  /**
-   * Rebuilds RetroArch's cheat list so that it contains exactly the enabled cheats.
-   * Rebuilding, instead of toggling individual cheats, keeps `this.options.cheats` the only source of truth,
-   * and avoids `cmd_cheat_toggle_index`, which flips a cheat's state rather than setting it.
-   */
   private syncCheats() {
     const { Module } = this.getEmscripten()
     // cores built before RetroArch v1.21.0 do not expose the cheat functions at all
-    if (!('_cmd_cheat_realloc' in Module)) {
+    if (!supportsCheats(Module)) {
       return false
     }
     // RetroArch is not ready to receive cheats until its main loop runs, and applying them any earlier
@@ -809,71 +716,7 @@ export class Emulator {
     if (this.gameStatus === 'initial') {
       return true
     }
-    const {
-      _cmd_cheat_apply_cheats: applyCheats,
-      _cmd_cheat_realloc: realloc,
-      _cmd_cheat_set_code: setCode,
-      _free: free,
-    } = Module
-    const { enabledCheats } = this
-
-    // shrinking keeps the remaining slots, so everything is released first to avoid leaving a stale cheat behind
-    realloc(0)
-    // `cmd_cheat_apply_cheats` returns early while the list is empty, so a slot is needed for it to reset the core
-    realloc(Math.max(enabledCheats.length, 1))
-
-    for (const [index, { code }] of enabledCheats.entries()) {
-      const pointer = Module.stringToNewUTF8(code)
-      // the code is copied by RetroArch, so the pointer can be released right away
-      setCode(index, pointer)
-      free(pointer)
-    }
-
-    applyCheats()
-
-    if (enabledCheats.length === 0) {
-      realloc(0)
-    }
-
+    applyCheats(Module, this.enabledCheats)
     return true
-  }
-
-  private updateKeyboardEventHandlers() {
-    const { JSEvents } = this.getEmscripten()
-    const { element, respondToGlobalEvents } = this.options
-    if (!respondToGlobalEvents) {
-      if (!element.getAttribute('tabindex')) {
-        element.tabIndex = -1
-      }
-      element.focus()
-      element.addEventListener('click', () => {
-        element.focus()
-      })
-    }
-
-    // Emscripten module may register keyboard events to document or canvas.
-    // Versions before 1.16.0 will use document while newer versions will use canvas.
-    // Let's modify the default event liseners as needed
-    const keyboardEvents = new Set(['keydown', 'keypress', 'keyup'])
-    const globalKeyboardEventHandlers = JSEvents.eventHandlers.filter(
-      ({ eventTypeString, target }: { eventTypeString: string; target: Document | Element }) =>
-        keyboardEvents.has(eventTypeString) && (target === document || target === element),
-    )
-    for (const globalKeyboardEventHandler of globalKeyboardEventHandlers) {
-      const { eventTypeString, handlerFunc, target } = globalKeyboardEventHandler
-      JSEvents.registerOrRemoveHandler({ eventTypeString, target })
-      JSEvents.registerOrRemoveHandler({
-        ...globalKeyboardEventHandler,
-        handlerFunc: (...args: [KeyboardEvent]) => {
-          const [event] = args
-          const target = event?.target
-          const isValidEmulatorInput = respondToGlobalEvents ? !isInteractable(target) : target === element
-          if (isValidEmulatorInput) {
-            handlerFunc(...args)
-          }
-        },
-        target: respondToGlobalEvents ? document : element,
-      })
-    }
   }
 }

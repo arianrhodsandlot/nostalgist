@@ -134,6 +134,35 @@ export class EmulatorFileSystem {
     await this.writeFile(path, fileContent)
   }
 
+  async writeShaderFiles(shader: ResolvableFile[]) {
+    if (shader.length === 0) {
+      return
+    }
+    const glslpFiles = shader.filter((file) => file.name.endsWith('.glslp'))
+    if (glslpFiles.length === 0) {
+      return
+    }
+
+    for (const { name } of shader) {
+      if (!name) {
+        throw new Error('file name is required for shader')
+      }
+    }
+
+    const globalGlslpContent = glslpFiles
+      .map((file) => `#reference "${path.join(shaderDirectory, file.name)}"`)
+      .join('\n')
+
+    await this.writeFile(path.join(configDirectory, 'global.glslp'), globalGlslpContent)
+
+    await Promise.all(
+      shader.map(async (resolvable) => {
+        const directory = resolvable.extension === '.glslp' ? shaderDirectory : shaderAssetsDirectory
+        await this.writeFile(path.join(directory, resolvable.name), resolvable)
+      }),
+    )
+  }
+
   private async prepare() {
     const directories = [configDirectory, contentDirectory, shaderDirectory, shaderAssetsDirectory, systemDirectory]
     for (const directory of directories) {
