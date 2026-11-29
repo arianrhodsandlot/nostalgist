@@ -64,6 +64,7 @@ export class Emulator {
 
   private readonly options: EmulatorOptions
   private pausedBeforeLaunch = false
+  private queuedBeforeLaunch = false
 
   private get coreFullName() {
     const { core } = this.options
@@ -356,6 +357,7 @@ export class Emulator {
       throw new TypeError('this RetroArch build is too old, RetroArch v1.21.0 or later is required')
     }
     Module.EmscriptenSendCommand(command)
+    this.queuedBeforeLaunch ||= this.gameStatus === 'initial'
   }
 
   setVolume(volume: number) {
@@ -595,6 +597,11 @@ export class Emulator {
       this.exit()
     })
     this.gameStatus = 'running'
+    if (this.queuedBeforeLaunch) {
+      // The native queue flag is unavailable until RetroArch initializes. An empty command wakes the queue.
+      this.sendCommand('')
+      this.queuedBeforeLaunch = false
+    }
     this.postRun()
   }
 

@@ -1,4 +1,6 @@
+import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
+import type { Nostalgist as NostalgistClass } from '../../src/index.ts'
 import { getAmplitude, launchWithTone } from './audio.ts'
 
 test.describe('static methods', () => {
@@ -14,6 +16,29 @@ test.describe('static methods', () => {
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(500)
     await expect(canvas).toHaveScreenshot('launch-nes.png')
+  })
+
+  test('processes commands queued before start', async ({ page }) => {
+    const modulePath = fileURLToPath(new URL('../../dist/nostalgist.js', import.meta.url)).replaceAll('\\', '/')
+    const reply = await page.evaluate(async (moduleUrl) => {
+      const { Nostalgist }: { Nostalgist: typeof NostalgistClass } = await import(moduleUrl)
+      const nostalgist = await Nostalgist.prepare({ core: 'fceumm', rom: 'pong1k.nes' })
+      const module = nostalgist.getEmscriptenModule() as unknown as {
+        EmscriptenReceiveCommandReply: () => string | undefined
+      }
+      nostalgist.sendCommand('SHOW_MSG Starting game\nVERSION')
+      await nostalgist.start()
+
+      for (let frame = 0; frame < 120; frame += 1) {
+        const value = module.EmscriptenReceiveCommandReply()
+        if (value !== undefined) {
+          return value
+        }
+        await new Promise(requestAnimationFrame)
+      }
+    }, `/@fs/${modulePath}`)
+
+    expect(reply).toMatch(/^\d+\.\d+\.\d+/u)
   })
 
   test('launch megadrive', async ({ page }) => {
