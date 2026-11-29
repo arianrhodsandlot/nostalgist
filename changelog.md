@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `sendCommand` now autocompletes commands such as `SHOW_MSG`, `SET_SHADER` and `LOAD_STATE_SLOT` with arguments, along with `SAVE_FILES`, `LOAD_FILES`, `SHADER_TOGGLE`, `FPS_TOGGLE` and menu controls.
+
 ### Changed
+
+- `sendCommand` now queues every command for RetroArch's runloop.
+- Removed `MOVIE_RECORD_TOGGLE` and `NETPLAY_FLIP` from autocomplete because RetroArch does not recognize them as command strings.
 
 - Custom cores now require RetroArch v1.21.0 or later. Older builds export only a handful of frontend functions.
 - `restart()` now resumes a paused game, and calling `pause()` on an already-paused game sends another pause command.

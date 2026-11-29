@@ -8,7 +8,6 @@ import {
   delay,
   installSetImmediatePolyfill,
   padZero,
-  textEncoder,
   uninstallSetImmediatePolyfill,
   updateStyle,
 } from '../libs/utils.ts'
@@ -244,7 +243,7 @@ export class Emulator {
     this.clearStateFile()
     await this.fs.writeFile(this.stateFilePath, state)
     await this.fs.waitForFile(this.stateFilePath)
-    this.sendCommand('LOAD_STATE')
+    this.callCommand('_cmd_load_state')
   }
 
   on(event: EmulatorEvent, callback: (...args: unknown[]) => unknown) {
@@ -302,7 +301,7 @@ export class Emulator {
   }
 
   restart() {
-    this.sendCommand('RESET')
+    this.callCommand('_cmd_reset')
     this.resume()
   }
 
@@ -324,7 +323,7 @@ export class Emulator {
 
   async saveState() {
     this.clearStateFile()
-    this.sendCommand('SAVE_STATE')
+    this.callCommand('_cmd_save_state')
     const savestateThumbnailEnable = this.options.retroarchConfig.savestate_thumbnail_enable
     let stateBuffer: ArrayBufferView<ArrayBuffer>
     let stateThumbnailBuffer: ArrayBufferView<ArrayBuffer> | undefined
@@ -345,7 +344,7 @@ export class Emulator {
   }
 
   async screenshot() {
-    this.sendCommand('SCREENSHOT')
+    this.callCommand('_cmd_take_screenshot')
     const screenshotFileName = this.guessScreenshotFileName()
     const screenshotPath = path.join(EmulatorFileSystem.screenshotsDirectory, screenshotFileName)
     const buffer = await this.fs.waitForFile(screenshotPath)
@@ -353,23 +352,12 @@ export class Emulator {
     return new Blob([buffer], { type: 'image/png' })
   }
 
-  sendCommand(msg: RetroArchCommand) {
-    const exportedCommand: Partial<Record<RetroArchCommand, string>> = {
-      LOAD_STATE: '_cmd_load_state',
-      PAUSE_TOGGLE: '_cmd_toggle_pause',
-      RESET: '_cmd_reset',
-      SAVE_STATE: '_cmd_save_state',
-      SCREENSHOT: '_cmd_take_screenshot',
-    }
+  sendCommand(command: RetroArchCommand) {
     const { Module } = this.getEmscripten()
-    if (exportedCommand[msg] && exportedCommand[msg] in Module) {
-      this.callCommand(exportedCommand[msg])
-    } else if ('EmscriptenSendCommand' in Module) {
-      Module.EmscriptenSendCommand?.(msg)
-    } else {
-      const bytes = textEncoder.encode(`${msg}\n`)
-      this.messageQueue.push([bytes, 0])
+    if (typeof Module.EmscriptenSendCommand !== 'function') {
+      throw new TypeError('this RetroArch build is too old, RetroArch v1.21.0 or later is required')
     }
+    Module.EmscriptenSendCommand(command)
   }
 
   setVolume(volume: number) {

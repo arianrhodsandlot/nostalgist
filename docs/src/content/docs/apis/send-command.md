@@ -2,9 +2,7 @@
 title: sendCommand
 ---
 
-Send a command to RetroArch.
-The commands are listed here: https://docs.libretro.com/development/retroarch/network-control-interface/#commands .
-But not all of them are supported inside a browser.
+Queue a command for RetroArch to process. `sendCommand(command)` takes a string and returns immediately.
 
 ## Since
 
@@ -15,13 +13,59 @@ But not all of them are supported inside a browser.
 ```js
 const nostalgist = await Nostalgist.nes('flappybird.nes')
 
-nostalgist.sendCommand('FAST_FORWARD')
+nostalgist.sendCommand('SHOW_MSG Loaded save state')
+nostalgist.sendCommand('SET_SHADER /home/web_user/retroarch/userdata/config/global.glslp')
+nostalgist.sendCommand('SHADER_TOGGLE') // Toggle the active shader.
+nostalgist.sendCommand('MENU_TOGGLE') // Toggle RetroArch's RGUI menu.
+nostalgist.sendCommand('SAVE_FILES')
 ```
 
-## Arguments
+`SET_SHADER` expects a preset file already in RetroArch's virtual filesystem.
 
-- ### `command`
+## Commands
 
-  **type:** `string`
+| Group                                        | Commands                                                                                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Always available · Session and playback      | `CLOSE_CONTENT`, `QUIT`, `RESET`, `PAUSE_TOGGLE`, `FRAMEADVANCE`, `FAST_FORWARD`, `FAST_FORWARD_HOLD`, `SLOWMOTION`, `SLOWMOTION_HOLD`, `REWIND`                                                                                                                    |
+| Always available · Audio and display         | `MUTE`, `VOLUME_UP`, `VOLUME_DOWN`, `FULLSCREEN_TOGGLE`, `FPS_TOGGLE`, `STATISTICS_TOGGLE`, `SCREENSHOT`, `SHADER_NEXT`, `SHADER_PREV`, `SHADER_TOGGLE`, `SHADER_HOLD`, `OVERLAY_NEXT`                                                                              |
+| Always available · States, saves and replays | `LOAD_STATE`, `SAVE_STATE`, `STATE_SLOT_MINUS`, `STATE_SLOT_PLUS`, `SAVE_FILES`, `LOAD_FILES`, `PLAY_REPLAY`, `RECORD_REPLAY`, `HALT_REPLAY`, `SAVE_REPLAY_CHECKPOINT`, `PREV_REPLAY_CHECKPOINT`, `NEXT_REPLAY_CHECKPOINT`, `REPLAY_SLOT_PLUS`, `REPLAY_SLOT_MINUS` |
+| Always available · Discs and cheats          | `DISK_EJECT_TOGGLE`, `DISK_NEXT`, `DISK_PREV`, `CHEAT_TOGGLE`, `CHEAT_INDEX_MINUS`, `CHEAT_INDEX_PLUS`                                                                                                                                                              |
+| Always available · Menu and input            | `MENU_TOGGLE`, `MENU_UP`, `MENU_DOWN`, `MENU_LEFT`, `MENU_RIGHT`, `MENU_A`, `MENU_B`, `OSK`, `TURBO_FIRE_TOGGLE`, `GAME_FOCUS_TOGGLE`, `GRAB_MOUSE_TOGGLE`, `UI_COMPANION_TOGGLE`                                                                                   |
+| Always available · Recording and runloop     | `RECORDING_TOGGLE`, `STREAMING_TOGGLE`, `VRR_RUNLOOP_TOGGLE`, `RUNAHEAD_TOGGLE`, `PREEMPT_TOGGLE`                                                                                                                                                                   |
+| Argument-taking                              | `SHOW_MSG <text>`, `SET_SHADER <preset path>`, `LOAD_STATE_SLOT <slot number>`                                                                                                                                                                                      |
+| Reply-based · Use the module reply queue     | `VERSION`, `GET_STATUS`, `GET_CONFIG_PARAM`, `READ_CORE_MEMORY`, `WRITE_CORE_MEMORY`, `READ_CORE_RAM`, `WRITE_CORE_RAM`                                                                                                                                             |
 
-  The command to be sent. See https://docs.libretro.com/development/retroarch/network-control-interface/#commands .
+RetroArch recognizes the bare command names above. Their effects depend on the loaded core, build features, and runtime settings. For example, rewinding requires rewind to be enabled.
+
+## Timing
+
+RetroArch processes one queued string per runloop poll, roughly one per frame. Within a string, `\n` separates commands. A multiline string is parsed in one poll, so latched inputs within that string share the same frame.
+
+Send a `_TOGGLE` command once for each toggle. Hold commands such as `FAST_FORWARD_HOLD`, `SLOWMOTION_HOLD`, `SHADER_HOLD`, and `REWIND` act for one frame and must be sent again each frame to stay held.
+
+With `Nostalgist.prepare()`, you can queue commands before `start()`. RetroArch applies them once the runloop starts. Operations such as `switchDisc()` take several frames because ejecting, moving between disc indices, and closing the tray are queued separately.
+
+## Reading replies
+
+`sendCommand()` is fire-and-forget. Use the Emscripten module directly to send a query and poll for its asynchronous reply. Replies share a single queue, so keep one reply-producing command in flight at a time and make sure the queue contains no stale replies before sending it.
+
+```js
+const Module = nostalgist.getEmscriptenModule()
+Module.EmscriptenSendCommand('READ_CORE_MEMORY 7e0a 4')
+
+const reply = await new Promise((resolve) => {
+  const started = performance.now()
+  const poll = () => {
+    const value = Module.EmscriptenReceiveCommandReply()
+    if (value !== undefined) return resolve(value)
+    if (performance.now() - started > 1000) return resolve(undefined)
+    requestAnimationFrame(poll)
+  }
+  poll()
+})
+// Example reply: 'READ_CORE_MEMORY 7e0a AE 00 00 00'
+```
+
+The example assumes the current core exposes memory at that address. A reply may arrive after the one-second timeout, so check for late replies before sending another query.
+
+Call `_cmd_undo_load_state`, `_cmd_undo_save_state`, and `_cmd_reload_config` as exports on `nostalgist.getEmscriptenModule()`. The reload export only calls `config_load()`, leaving driver initialization and core options as they were.

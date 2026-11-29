@@ -645,9 +645,7 @@ export class Nostalgist {
   }
 
   /**
-   * Send a command to RetroArch.
-   * The commands are listed here: https://docs.libretro.com/development/retroarch/network-control-interface/#commands .
-   * But not all of them are supported inside a browser.
+   * Queue a command for the RetroArch runloop. This method returns immediately.
    *
    * @see {@link https://nostalgist.js.org/apis/send-command/}
    *
