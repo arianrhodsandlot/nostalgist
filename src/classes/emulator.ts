@@ -66,6 +66,7 @@ export class Emulator {
   private readonly messageQueue: [Uint8Array, number][] = []
 
   private readonly options: EmulatorOptions
+  private pausedBeforeLaunch = false
 
   private get coreFullName() {
     const { core } = this.options
@@ -129,7 +130,11 @@ export class Emulator {
 
   callCommand(command: string) {
     const { Module } = this.getEmscripten()
-    Module[command]?.()
+    const fn = Module[command]
+    if (typeof fn !== 'function') {
+      throw new TypeError(`this RetroArch build does not support "${command}", RetroArch v1.21.0 or later is required`)
+    }
+    fn()
   }
 
   clearCheats() {
@@ -179,6 +184,9 @@ export class Emulator {
   }
 
   getStatus() {
+    if (this.gameStatus === 'initial' && this.pausedBeforeLaunch) {
+      return 'paused'
+    }
     return this.gameStatus
   }
 
@@ -245,9 +253,14 @@ export class Emulator {
   }
 
   pause() {
-    if (this.gameStatus === 'running') {
-      this.sendCommand('PAUSE_TOGGLE')
+    if (this.gameStatus === 'initial') {
+      this.pausedBeforeLaunch = true
+      return
     }
+    if (this.gameStatus === 'terminated') {
+      return
+    }
+    this.callCommand('_cmd_pause')
     this.gameStatus = 'paused'
   }
 
@@ -294,9 +307,10 @@ export class Emulator {
   }
 
   resume() {
-    if (this.gameStatus === 'paused') {
-      this.sendCommand('PAUSE_TOGGLE')
+    if (this.gameStatus === 'initial' || this.gameStatus === 'terminated') {
+      return
     }
+    this.callCommand('_cmd_unpause')
     this.gameStatus = 'running'
   }
 

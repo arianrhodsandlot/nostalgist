@@ -22,6 +22,14 @@ export interface RetroArchEmscriptenModule extends EmscriptenModule {
   _cmd_cheat_set_code: (index: number, code: number) => void
   _cmd_cheat_toggle_index: (applyCheatsAfterToggle: 0 | 1, index: number) => void
 
+  /** Frontend command exports expected on supported builds (RetroArch v1.21.0 or later). */
+  _cmd_load_state?: () => void
+  _cmd_pause?: () => void
+  _cmd_reset?: () => void
+  _cmd_save_state?: () => void
+  _cmd_take_screenshot?: () => void
+  _cmd_unpause?: () => void
+
   EmscriptenSendCommand?: (command: string) => void
   ERRNO_CODES: any
   FS: any

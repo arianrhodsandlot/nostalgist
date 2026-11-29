@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Custom cores now require RetroArch v1.21.0 or later. Older builds export only a handful of frontend functions.
+- `restart()` now resumes a paused game, and calling `pause()` on an already-paused game sends another pause command.
+
+### Fixed
+
+- `pause()` and `resume()` are idempotent, even when RetroArch's pause state differs from Nostalgist's recorded status.
+- A missing `_cmd_*` export invoked directly now throws immediately. For example, `saveSRAM()` reports a missing `_cmd_savefiles` instead of waiting for a file-system timeout.
+
 ## [0.23.0] - 2026-10-10
 
 ### Added
