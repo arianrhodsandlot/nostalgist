@@ -2,7 +2,7 @@
 title: sendCommand
 ---
 
-Queue a command for RetroArch to process. `sendCommand(command)` takes a string and returns immediately.
+Queue a command for RetroArch to process. `sendCommand(command)` returns immediately. Pass `{ expectReply: true }` to receive a `Promise<string>`.
 
 ## Since
 
@@ -33,7 +33,7 @@ nostalgist.sendCommand('SAVE_FILES')
 | Always available · Menu and input            | `MENU_TOGGLE`, `MENU_UP`, `MENU_DOWN`, `MENU_LEFT`, `MENU_RIGHT`, `MENU_A`, `MENU_B`, `OSK`, `TURBO_FIRE_TOGGLE`, `GAME_FOCUS_TOGGLE`, `GRAB_MOUSE_TOGGLE`, `UI_COMPANION_TOGGLE`                                                                                   |
 | Always available · Recording and runloop     | `RECORDING_TOGGLE`, `STREAMING_TOGGLE`, `VRR_RUNLOOP_TOGGLE`, `RUNAHEAD_TOGGLE`, `PREEMPT_TOGGLE`                                                                                                                                                                   |
 | Argument-taking                              | `SHOW_MSG <text>`, `SET_SHADER <preset path>`, `LOAD_STATE_SLOT <slot number>`                                                                                                                                                                                      |
-| Reply-based · Use the module reply queue     | `VERSION`, `GET_STATUS`, `GET_CONFIG_PARAM`, `READ_CORE_MEMORY`, `WRITE_CORE_MEMORY`, `READ_CORE_RAM`, `WRITE_CORE_RAM`                                                                                                                                             |
+| Reply-based · Use `expectReply: true`        | `VERSION`, `GET_STATUS`, `GET_CONFIG_PARAM`, `READ_CORE_MEMORY`, `WRITE_CORE_MEMORY`, `READ_CORE_RAM`, `WRITE_CORE_RAM`                                                                                                                                             |
 
 RetroArch recognizes the bare command names above. Their effects depend on the loaded core, build features, and runtime settings. For example, rewinding requires rewind to be enabled.
 
@@ -47,25 +47,18 @@ With `Nostalgist.prepare()`, you can queue commands before `start()`. RetroArch 
 
 ## Reading replies
 
-`sendCommand()` is fire-and-forget. Use the Emscripten module directly to send a query and poll for its asynchronous reply. Replies share a single queue, so keep one reply-producing command in flight at a time and make sure the queue contains no stale replies before sending it.
+Pass `{ expectReply: true }` with a single reply-producing command. The promise resolves with the reply after removing one final LF or CRLF line ending. All other whitespace is preserved.
 
 ```js
-const Module = nostalgist.getEmscriptenModule()
-Module.EmscriptenSendCommand('READ_CORE_MEMORY 7e0a 4')
+const version = await nostalgist.sendCommand('VERSION', { expectReply: true })
+console.log(version)
 
-const reply = await new Promise((resolve) => {
-  const started = performance.now()
-  const poll = () => {
-    const value = Module.EmscriptenReceiveCommandReply()
-    if (value !== undefined) return resolve(value)
-    if (performance.now() - started > 1000) return resolve(undefined)
-    requestAnimationFrame(poll)
-  }
-  poll()
-})
-// Example reply: 'READ_CORE_MEMORY 7e0a AE 00 00 00'
+const status = await nostalgist.sendCommand('GET_STATUS', { expectReply: true })
+console.log(status)
 ```
 
-The example assumes the current core exposes memory at that address. A reply may arrive after the one-second timeout, so check for late replies before sending another query.
+- Each emulator accepts one reply request at a time. Use `await` before sending the next request. The reply queue is shared, so send reply-producing commands through this option exclusively when using it.
+- The promise rejects after one second. The timer starts when you call `sendCommand`, including when you call it before `start()`.
+- After a timeout, the next request can proceed once the late reply is available to discard. If the command never replies, use a fresh emulator instance for future reply requests.
 
 Call `_cmd_undo_load_state`, `_cmd_undo_save_state`, and `_cmd_reload_config` as exports on `nostalgist.getEmscriptenModule()`. The reload export only calls `config_load()`, leaving driver initialization and core options as they were.

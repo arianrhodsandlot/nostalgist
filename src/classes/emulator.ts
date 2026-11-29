@@ -65,6 +65,7 @@ export class Emulator {
   private readonly options: EmulatorOptions
   private pausedBeforeLaunch = false
   private queuedBeforeLaunch = false
+  private commandReplyState: 'idle' | 'pending' | 'timedOut' = 'idle'
 
   private get coreFullName() {
     const { core } = this.options
@@ -351,7 +352,13 @@ export class Emulator {
     return new Blob([buffer], { type: 'image/png' })
   }
 
-  sendCommand(command: RetroArchCommand) {
+  sendCommand(command: RetroArchCommand, options: { expectReply: true }): Promise<string>
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: false }): void
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }): Promise<string> | undefined
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }) {
+    if (options?.expectReply) {
+      return this.sendCommandWithReply(command)
+    }
     const { Module } = this.getEmscripten()
     if (typeof Module.EmscriptenSendCommand !== 'function') {
       throw new TypeError('this RetroArch build is too old, RetroArch v1.21.0 or later is required')
@@ -603,6 +610,49 @@ export class Emulator {
       this.queuedBeforeLaunch = false
     }
     this.postRun()
+  }
+
+  private async sendCommandWithReply(command: RetroArchCommand) {
+    if (command.includes('\n') || command.trim() === '') {
+      throw new TypeError('expectReply requires a single command')
+    }
+    if (this.gameStatus === 'terminated') {
+      throw new Error('the emulator has exited')
+    }
+    const { Module } = this.getEmscripten()
+    if (typeof Module.EmscriptenReceiveCommandReply !== 'function') {
+      throw new TypeError('this RetroArch build does not support command replies')
+    }
+    const receiveReply = Module.EmscriptenReceiveCommandReply.bind(Module)
+    if (this.commandReplyState === 'pending') {
+      throw new Error('a RetroArch command is already awaiting a reply')
+    }
+    if (this.commandReplyState === 'timedOut' && receiveReply() === undefined) {
+      throw new Error('the timed-out RetroArch command has not replied yet')
+    }
+
+    this.commandReplyState = 'idle'
+    this.sendCommand(command)
+    this.commandReplyState = 'pending'
+    const deadline = performance.now() + 1000
+    try {
+      while (performance.now() < deadline) {
+        if (this.getStatus() === 'terminated') {
+          throw new Error('the emulator exited while awaiting a command reply')
+        }
+        const reply = receiveReply()
+        if (reply !== undefined) {
+          this.commandReplyState = 'idle'
+          return reply.replace(/\r?\n$/u, '')
+        }
+        await delay(16)
+      }
+      throw new Error('timed out waiting for a RetroArch command reply')
+    } finally {
+      if (this.commandReplyState === 'pending') {
+        this.commandReplyState = 'timedOut'
+      }
+    }
   }
 
   private setCheatsEnabled(target: NostalgistCheatTarget, enabled: boolean) {

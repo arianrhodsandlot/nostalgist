@@ -645,7 +645,7 @@ export class Nostalgist {
   }
 
   /**
-   * Queue a command for the RetroArch runloop. This method returns immediately.
+   * Queue a command for the RetroArch runloop. Set `expectReply` to await a reply as a string.
    *
    * @see {@link https://nostalgist.js.org/apis/send-command/}
    *
@@ -656,9 +656,12 @@ export class Nostalgist {
    * nostalgist.sendCommand('FAST_FORWARD')
    * ```
    */
-  sendCommand(command: RetroArchCommand) {
+  sendCommand(command: RetroArchCommand, options: { expectReply: true }): Promise<string>
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: false }): void
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }): Promise<string> | undefined
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }) {
     const emulator = this.getEmulator()
-    return emulator.sendCommand(command)
+    return emulator.sendCommand(command, options)
   }
 
   /**

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Pass `{ expectReply: true }` to `sendCommand` to await a RetroArch reply.
 - `sendCommand` now autocompletes commands such as `SHOW_MSG`, `SET_SHADER` and `LOAD_STATE_SLOT` with arguments, along with `SAVE_FILES`, `LOAD_FILES`, `SHADER_TOGGLE`, `FPS_TOGGLE` and menu controls.
 
 ### Changed

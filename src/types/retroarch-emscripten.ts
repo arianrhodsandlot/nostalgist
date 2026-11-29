@@ -30,6 +30,7 @@ export interface RetroArchEmscriptenModule extends EmscriptenModule {
   _cmd_take_screenshot?: () => void
   _cmd_unpause?: () => void
 
+  EmscriptenReceiveCommandReply?: () => string | undefined
   EmscriptenSendCommand?: (command: string) => void
   ERRNO_CODES: any
   FS: any

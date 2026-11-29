@@ -19,6 +19,10 @@ const handlers = {
       nostalgist = await Nostalgist.nes('pong1k.nes')
     },
 
+    async prepareNes() {
+      nostalgist = await Nostalgist.prepare({ core: 'fceumm', rom: 'pong1k.nes' })
+    },
+
     async megadrive() {
       nostalgist = await Nostalgist.megadrive('asciiwar.bin')
     },
@@ -175,6 +179,15 @@ const handlers = {
   },
 
   instance: {
+    async start() {
+      await nostalgist.start()
+    },
+
+    async getCommandReply() {
+      const version = await nostalgist.sendCommand('VERSION', { expectReply: true })
+      console.info(`RetroArch version ${version}`)
+    },
+
     async saveState() {
       state = await nostalgist.saveState()
       console.info(state)

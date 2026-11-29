@@ -6,6 +6,21 @@ test.describe('instance methods', () => {
     await page.goto('/?e2e')
   })
 
+  test('processes commands queued before start', async ({ page }) => {
+    const prepare = page.getByRole('button', { exact: true, name: 'prepareNes' })
+    await prepare.click()
+    await expect(prepare).toBeEnabled({ timeout: 15_000 })
+
+    const [reply] = await Promise.all([
+      page.waitForEvent('console', (message) => message.text().startsWith('RetroArch version ')),
+      (async () => {
+        await page.getByRole('button', { exact: true, name: 'getCommandReply' }).click()
+        await page.getByRole('button', { exact: true, name: 'start' }).click()
+      })(),
+    ])
+    expect(reply.text()).toMatch(/^RetroArch version \d+\.\d+\.\d+$/u)
+  })
+
   test('save state', async ({ page }) => {
     const canvas = page.locator('#canvas')
     await expect(canvas).not.toBeAttached()
