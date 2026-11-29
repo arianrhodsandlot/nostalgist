@@ -62,8 +62,6 @@ export class Emulator {
   private gameStatus: GameStatus = 'initial'
   private readonly globalDOMEventListeners = new Map<EventTarget, Record<string, EventListenerOrEventListenerObject>>()
 
-  private readonly messageQueue: [Uint8Array, number][] = []
-
   private readonly options: EmulatorOptions
   private pausedBeforeLaunch = false
 
@@ -652,11 +650,6 @@ export class Emulator {
       },
     }
     const initialModule = getEmscriptenModuleOverrides(moduleOptions, { onLog })
-    initialModule.preRun?.push(() => {
-      if (typeof initialModule.FS.init === 'function') {
-        initialModule.FS.init(() => this.stdin())
-      }
-    })
 
     const { getEmscripten } = await importCoreJsAsESM(core)
     checkIsAborted(this.options.signal)
@@ -741,24 +734,6 @@ export class Emulator {
         await this.fs.writeFile(path.join(directory, resolvable.name), resolvable)
       }),
     )
-  }
-
-  // copied from https://github.com/libretro/RetroArch/pull/15017
-  private stdin() {
-    const { messageQueue } = this
-    // Return ASCII code of character, or null if no input
-    while (messageQueue.length > 0) {
-      const msg = messageQueue[0][0]
-      const index = messageQueue[0][1]
-      if (index >= msg.length) {
-        messageQueue.shift()
-      } else {
-        messageQueue[0][1] = index + 1
-        // assumption: msg is a uint8array
-        return msg[index]
-      }
-    }
-    return null
   }
 
   /**

@@ -5,8 +5,6 @@ export { installSetImmediatePolyfill, uninstallSetImmediatePolyfill } from './se
 
 const { path } = vendors
 
-export const textEncoder = new TextEncoder()
-
 export function urlBaseName(url: string) {
   let pathname = url
   try {

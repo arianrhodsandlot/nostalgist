@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pause()` and `resume()` are idempotent, even when RetroArch's pause state differs from Nostalgist's recorded status.
 - A missing `_cmd_*` export invoked directly now throws immediately. For example, `saveSRAM()` reports a missing `_cmd_savefiles` instead of waiting for a file-system timeout.
 
+### Removed
+
+- Removed the legacy stdin command transport and stopped enabling `stdin_cmd_enable` by default.
+
 ## [0.23.0] - 2026-10-10
 
 ### Added
