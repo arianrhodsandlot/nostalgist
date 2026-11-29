@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test'
 
-function tests() {
+test.describe('static methods', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/?e2e')
+  })
+
   test('launch nes', async ({ page }) => {
     const canvas = page.locator('#canvas')
     await expect(canvas).not.toBeAttached()
@@ -133,20 +137,4 @@ function tests() {
     await page.waitForTimeout(800)
     await expect(canvas).toHaveScreenshot('launch-with-cache.png')
   })
-}
-
-test.describe('static methods with retroarch esm', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/?e2e')
-  })
-
-  tests()
-})
-
-test.describe('static methods with retroarch legacy', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/?e2e-legacy')
-  })
-
-  tests()
 })

@@ -7,10 +7,9 @@ let state: { state: Blob }
 let sram: Blob
 
 const cdnBaseUrl = 'https://cdn.jsdelivr.net/gh'
-const useLegacyCore = location.search.includes('legacy')
 const coreRepo = 'arianrhodsandlot/retroarch-emscripten-build'
 const nesRomRepo = 'retrobrews/nes-games'
-const coreVersion = useLegacyCore ? 'v1.16.0' : 'v1.22.0'
+const coreVersion = 'v1.22.0'
 const coreDirectory = 'retroarch'
 
 const handlers = {
@@ -272,17 +271,6 @@ export function activate(mod: typeof Nostalgist_) {
       position: 'static',
       width: '800px',
     },
-  }
-
-  if (location.search.includes('legacy')) {
-    Object.assign(nostalgistConfig, {
-      resolveCoreJs(core) {
-        return `${cdnBaseUrl}/${coreRepo}@${coreVersion}/${coreDirectory}/${core}_libretro.js`
-      },
-      resolveCoreWasm(core) {
-        return `${cdnBaseUrl}/${coreRepo}@${coreVersion}/${coreDirectory}/${core}_libretro.wasm`
-      },
-    } satisfies NostalgistOptionsPartial)
   }
 
   Nostalgist = mod

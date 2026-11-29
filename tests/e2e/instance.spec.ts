@@ -1,22 +1,10 @@
 import { expect, test } from '@playwright/test'
 
-test.describe('instance methods with retroarch legacy', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/?e2e-legacy')
-  })
-
-  tests()
-})
-
-test.describe('instance methods with retroarch esm', () => {
+test.describe('instance methods', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/?e2e')
   })
 
-  tests()
-})
-
-function tests() {
   test('save state', async ({ page }) => {
     const canvas = page.locator('#canvas')
     await expect(canvas).not.toBeAttached()
@@ -61,16 +49,16 @@ function tests() {
 
     await page.getByText('nes', { exact: true }).click()
     await page.waitForLoadState('networkidle')
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(1000)
 
     await expect(canvas).toHaveScreenshot('restart-pristine.png')
 
-    await canvas.press('Enter', { delay: 500 })
+    await canvas.press('Enter', { delay: 1000 })
     await expect(canvas).not.toHaveScreenshot('restart-pristine.png')
 
     await page.getByText('restart', { exact: true }).click()
 
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(1000)
     await expect(canvas).toHaveScreenshot('restart-pristine.png')
   })
 
@@ -162,9 +150,9 @@ function tests() {
   test('save sram', async ({ page }) => {
     const canvas = page.locator('#canvas')
 
-    async function pressAndWait(key: string) {
+    async function pressAndWait(key: string, wait = 500) {
       await page.keyboard.press(key, { delay: 100 })
-      await page.waitForTimeout(500)
+      await page.waitForTimeout(wait)
     }
 
     await page.getByText('launchROMSupportsSRAM', { exact: true }).click()
@@ -195,7 +183,7 @@ function tests() {
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(1500)
 
-    await pressAndWait('Enter')
+    await pressAndWait('Enter', 1000)
     await expect(canvas).toHaveScreenshot('save-sram.png')
   })
 
@@ -220,4 +208,4 @@ function tests() {
       )
     }
   })
-}
+})
