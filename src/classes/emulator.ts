@@ -1,18 +1,12 @@
 import { coreInfoMap } from '../constants/core-info.ts'
 import { applyCheats, normalizeCheat, resolveCheatTargets, supportsCheats } from '../libs/cheats.ts'
 import { getEmscriptenModuleOverrides } from '../libs/emscripten.ts'
-import { importCoreJsAsESM } from '../libs/emulator-utils.ts'
+import { importCoreJsAsESM, recordCanvasChanges } from '../libs/emulator-utils.ts'
 import { GlobalEventListeners } from '../libs/global-event-listeners.ts'
 import { updateKeyboardEventHandlers } from '../libs/keyboard-events.ts'
 import { retroarchKeyToKeyboardCode } from '../libs/keyboard.ts'
-import {
-  checkIsAborted,
-  delay,
-  installSetImmediatePolyfill,
-  padZero,
-  uninstallSetImmediatePolyfill,
-  updateStyle,
-} from '../libs/utils.ts'
+import { installSetImmediatePolyfill } from '../libs/set-immediate-polyfill.ts'
+import { checkIsAborted, delay, overrideProperty, padZero, updateStyle } from '../libs/utils.ts'
 import { vendors } from '../libs/vendors.ts'
 import { volumeToDecibels } from '../libs/volume.ts'
 import type { NostalgistCheatInput, NostalgistCheatTarget } from '../types/nostalgist-options.ts'
@@ -31,6 +25,8 @@ interface EmulatorEmscripten {
   AL: any
   Browser: any
   exit: (code: number) => void
+  freeAudio: (() => void) | null
+  freeBrowser: (() => void) | null
   JSEvents: any
   Module: RetroArchEmscriptenModule
 }
@@ -50,6 +46,11 @@ export class Emulator {
   private fileSystem: EmulatorFileSystem | undefined
   private gameStatus: GameStatus = 'initial'
   private readonly globalEventListeners = new GlobalEventListeners()
+  private readonly restoreBrowserProperties: (() => void)[] = []
+  private removeAbortListener?: () => void
+  private releaseSetImmediate?: () => void
+  private deferTeardown?: (statusCode: number) => void
+  private mainInvoked = false
 
   private readonly options: EmulatorOptions
   private pausedBeforeLaunch = false
@@ -138,22 +139,16 @@ export class Emulator {
   }
 
   exit(statusCode = 0) {
-    const { exit, JSEvents } = this.getEmscripten()
-    try {
-      exit(statusCode)
-    } catch {}
-    JSEvents.removeAllEventListeners()
-    this.globalEventListeners.removeAll()
-    if (this.blobUrlWasm !== undefined) {
-      URL.revokeObjectURL(this.blobUrlWasm)
-      this.blobUrlWasm = undefined
+    if (this.gameStatus === 'terminated') {
+      return false
     }
-    if (this.blobUrlJs !== undefined) {
-      URL.revokeObjectURL(this.blobUrlJs)
-      this.blobUrlJs = undefined
-    }
-    uninstallSetImmediatePolyfill()
     this.gameStatus = 'terminated'
+    if (this.deferTeardown) {
+      this.deferTeardown(statusCode)
+    } else {
+      this.teardown(statusCode)
+    }
+    return true
   }
 
   getCheats() {
@@ -162,7 +157,7 @@ export class Emulator {
 
   getEmscripten() {
     if (!this.emscripten) {
-      throw new Error('emulator is not ready')
+      throw new Error(this.gameStatus === 'terminated' ? 'the emulator has exited' : 'emulator is not ready')
     }
     return this.emscripten
   }
@@ -179,52 +174,84 @@ export class Emulator {
   }
 
   async launch() {
+    this.getEmscripten()
     const { element, respondToGlobalEvents, signal, style, waitForInteraction } = this.options
-    updateStyle(element, style)
-
-    // a workaround for avoiding width and height to be deleted by these lines:
-    // https://github.com/emscripten-core/emscripten/blob/5b489fcde78f596d0b3a28f655a8d88a9bfde34a/src/lib/libglfw.js#L1262-L1263
-    const removeProperty = element.style.removeProperty.bind(element.style)
-    element.style.removeProperty = (property: string) => {
-      if (property !== 'width' && property !== 'height') {
-        return removeProperty(property)
+    const appendCanvas = !element.isConnected
+    const activeElement = respondToGlobalEvents ? undefined : document.activeElement
+    const handleFailure = () => {
+      this.exit()
+      if (appendCanvas) {
+        element.remove()
       }
-      return element.style[property]
+    }
+    function onAbort() {
+      handleFailure()
+      if (activeElement instanceof HTMLElement) {
+        activeElement.focus()
+      }
     }
 
-    if (!element.isConnected) {
-      document.body.append(element)
-      signal?.addEventListener('abort', () => {
-        element?.remove()
-      })
-    }
-    this.canvasInitialSize = this.getElementSize()
-
-    if (!respondToGlobalEvents) {
-      if (!element.tabIndex || element.tabIndex === -1) {
-        element.tabIndex = 0
+    try {
+      checkIsAborted(signal)
+      updateStyle(element, style)
+      const canvasStyle = element.style
+      // GLFW removes the canvas dimensions when it exits.
+      const removeProperty = canvasStyle.removeProperty.bind(canvasStyle)
+      const restore = overrideProperty(canvasStyle, 'removeProperty', (property: string) =>
+        property === 'width' || property === 'height' ? canvasStyle[property] : removeProperty(property),
+      )
+      if (restore) {
+        this.restoreBrowserProperties.push(restore)
       }
-      const { activeElement } = document
-      element.focus()
-      signal?.addEventListener('abort', () => {
-        if (activeElement instanceof HTMLElement) {
-          activeElement.focus()
+
+      if (appendCanvas) {
+        document.body.append(element)
+      }
+      this.canvasInitialSize = this.getElementSize()
+
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true })
+        this.removeAbortListener = () => signal.removeEventListener('abort', onAbort)
+      }
+      if (!respondToGlobalEvents) {
+        if (!element.tabIndex || element.tabIndex === -1) {
+          element.tabIndex = 0
         }
-      })
+        element.focus()
+      }
+
+      await this.runEventListeners('beforeLaunch')
+      checkIsAborted(signal)
+    } catch (error) {
+      handleFailure()
+      throw error
     }
 
-    await this.runEventListeners('beforeLaunch')
+    const start = async () => {
+      if (this.getStatus() === 'terminated') {
+        return
+      }
+      try {
+        this.runMain()
+        checkIsAborted(signal)
+        if (this.getStatus() !== 'terminated') {
+          await this.runEventListeners('onLaunch')
+        }
+      } catch (error) {
+        handleFailure()
+        throw error
+      }
+    }
 
     if (waitForInteraction) {
-      waitForInteraction({
-        done: async () => {
-          this.runMain()
-          await this.runEventListeners('onLaunch')
-        },
-      })
+      try {
+        waitForInteraction({ done: start })
+      } catch (error) {
+        handleFailure()
+        throw error
+      }
     } else {
-      this.runMain()
-      await this.runEventListeners('onLaunch')
+      await start()
     }
   }
 
@@ -372,8 +399,13 @@ export class Emulator {
   }
 
   async setup() {
-    await this.setupEmscripten()
-    await this.setupFileSystem()
+    try {
+      await this.setupEmscripten()
+      await this.setupFileSystem()
+    } catch (error) {
+      this.exit()
+      throw error
+    }
   }
 
   async switchDisc(index: number) {
@@ -515,6 +547,40 @@ export class Emulator {
     }
   }
 
+  private teardown(statusCode: number) {
+    const { emscripten } = this
+    // Forced exit skips RetroArch's own audio and browser cleanup.
+    const freeRuntime = this.mainInvoked ? [emscripten?.freeAudio, emscripten?.freeBrowser] : []
+    for (const cleanup of [
+      () => emscripten?.exit?.(statusCode),
+      ...freeRuntime,
+      () => emscripten?.JSEvents?.removeAllEventListeners?.(),
+      () => this.globalEventListeners.restore(),
+      () => this.globalEventListeners.removeAll(),
+      ...this.restoreBrowserProperties.splice(0).toReversed(),
+      this.removeAbortListener,
+      this.releaseSetImmediate,
+    ]) {
+      try {
+        cleanup?.()
+      } catch {}
+    }
+    for (const url of [this.blobUrlJs, this.blobUrlWasm]) {
+      if (url !== undefined) {
+        URL.revokeObjectURL(url)
+      }
+    }
+    this.blobUrlJs = undefined
+    this.blobUrlWasm = undefined
+    this.removeAbortListener = undefined
+    this.releaseSetImmediate = undefined
+    this.emscripten = undefined
+    this.fileSystem = undefined
+    this.eventListeners.beforeLaunch.length = 0
+    this.eventListeners.onLaunch.length = 0
+    this.options.release?.()
+  }
+
   private async runEventListeners(event: EmulatorEvent) {
     const { [event]: eventListeners } = this.eventListeners
     for (const eventListener of eventListeners) {
@@ -526,7 +592,7 @@ export class Emulator {
     checkIsAborted(this.options.signal)
     const { Module } = this.getEmscripten()
     const raArgs = Module.arguments || []
-    const { rom, signal } = this.options
+    const { element, rom } = this.options
     if (!Module.arguments && rom.length > 0) {
       const [{ name }] = rom
       raArgs.push(path.join(EmulatorFileSystem.contentDirectory, name))
@@ -534,20 +600,35 @@ export class Emulator {
 
     raArgs.push('-c', EmulatorFileSystem.configPath)
 
-    installSetImmediatePolyfill()
-
-    this.globalEventListeners.record()
+    this.releaseSetImmediate ??= installSetImmediatePolyfill()
 
     if (this.options.multiDisc) {
       this.options.multiDiscIndex = 1
     }
 
-    Module.callMain(raArgs)
-    this.globalEventListeners.restore()
+    let exitCode: number | undefined
+    this.deferTeardown = (statusCode) => {
+      exitCode = statusCode
+    }
+    let finishCanvasRecording: (() => void) | undefined
+    try {
+      const canvas = Module.canvas ?? element
+      this.globalEventListeners.record(...new Set([globalThis, document, element, canvas]))
+      finishCanvasRecording = recordCanvasChanges(canvas, this.restoreBrowserProperties)
+      this.mainInvoked = true
+      Module.callMain(raArgs)
+    } finally {
+      this.deferTeardown = undefined
+      this.globalEventListeners.restore()
+      finishCanvasRecording?.()
+      if (exitCode !== undefined) {
+        this.teardown(exitCode)
+      }
+    }
 
-    signal?.addEventListener('abort', () => {
-      this.exit()
-    })
+    if (exitCode !== undefined) {
+      return
+    }
     this.gameStatus = 'running'
     if (this.queuedBeforeLaunch) {
       // The native queue flag is unavailable until RetroArch initializes. An empty command wakes the queue.
@@ -614,6 +695,9 @@ export class Emulator {
   private async setupEmscripten() {
     const { core, element, emscriptenModule, onLog } = this.options
     const { js, name, wasm } = core
+    if (!js || !wasm) {
+      throw new Error('core files are not ready')
+    }
     const { locateFile } = emscriptenModule
     const blobJs = (() => {
       try {
@@ -653,12 +737,12 @@ export class Emulator {
     }
     const initialModule = getEmscriptenModuleOverrides(moduleOptions, { onLog })
 
-    const { getEmscripten } = await importCoreJsAsESM(core)
+    const { getEmscripten } = await importCoreJsAsESM({ js, name })
     checkIsAborted(this.options.signal)
     const emscripten = await getEmscripten({ Module: initialModule })
-    checkIsAborted(this.options.signal)
     const Module = (emscripten as EmulatorEmscripten).Module ?? emscripten
     this.emscripten = { ...(emscripten as EmulatorEmscripten), Module }
+    checkIsAborted(this.options.signal)
     await Module.monitorRunDependencies()
     checkIsAborted(this.options.signal)
   }

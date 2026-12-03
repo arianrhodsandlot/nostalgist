@@ -1,35 +1,55 @@
+import { overrideProperty } from './utils.ts'
+
 /**
- * Records every listener that Emscripten registers on `globalThis` or `document` while the emulator boots, so that
- * they can all be removed again on exit instead of leaking into the host page.
+ * Records every listener that Emscripten registers on `globalThis`, `document` or the canvas while the emulator boots,
+ * so that they can all be removed again on exit instead of leaking into the host page.
  */
 export class GlobalEventListeners {
-  private readonly listeners = new Map<EventTarget, Record<string, EventListenerOrEventListenerObject>>()
+  private readonly listeners = new Map<EventTarget, Parameters<EventTarget['removeEventListener']>[]>()
+  private readonly restorers: (() => void)[] = []
 
-  record() {
-    for (const eventTarget of [globalThis, document]) {
-      eventTarget.addEventListener = (...args: [string, any]) => {
-        const [type, listener] = args
-        const value = this.listeners.get(eventTarget) || {}
-        value[type] = listener
-        this.listeners.set(eventTarget, value)
-        return EventTarget.prototype.addEventListener.apply(eventTarget, args)
+  record(...eventTargets: EventTarget[]) {
+    for (const eventTarget of eventTargets) {
+      const { addEventListener } = eventTarget
+      const listeners: Parameters<EventTarget['removeEventListener']>[] = []
+      let recording = true
+      const add = new Proxy(addEventListener, {
+        apply(original, target, args: Parameters<EventTarget['addEventListener']>) {
+          Reflect.apply(original, target, args)
+          if (recording && target === eventTarget) {
+            const [type, listener, options] = args
+            listeners.push([type, listener, typeof options === 'boolean' ? options : Boolean(options?.capture)])
+          }
+        },
+      })
+      const restore = overrideProperty(eventTarget, 'addEventListener', add)
+      if (!restore) {
+        continue
       }
+      this.restorers.push(() => {
+        recording = false
+        restore()
+      })
+      this.listeners.set(eventTarget, listeners)
     }
   }
 
   removeAll() {
     for (const [eventTarget, eventListeners] of this.listeners) {
-      for (const eventType in eventListeners) {
-        eventTarget.removeEventListener(eventType, eventListeners[eventType])
+      for (const args of eventListeners) {
+        try {
+          eventTarget.removeEventListener(...args)
+        } catch {}
       }
+      eventListeners.length = 0
     }
+    this.listeners.clear()
   }
 
   /** Undoes `record`, which only removes the `addEventListener` overrides, not the listeners they registered. */
   restore() {
-    for (const [eventTarget] of this.listeners) {
-      // @ts-expect-error this deletes the `addEventListener` override attached in `record`
-      delete eventTarget.addEventListener
+    for (const restore of this.restorers.splice(0).toReversed()) {
+      restore()
     }
   }
 }

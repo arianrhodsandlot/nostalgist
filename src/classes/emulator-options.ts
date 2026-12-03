@@ -46,11 +46,11 @@ export class EmulatorOptions {
     name: string
 
     /** the core's resolvable js file */
-    js: ResolvableFile
+    js?: ResolvableFile
 
     /** the core's resolvable wasm file */
-    wasm: ResolvableFile
-  } = {} as any
+    wasm?: ResolvableFile
+  } = { name: '' }
   element: HTMLCanvasElement
   /**
    * An option to override the `Module` object for Emscripten. See [Module object](https://emscripten.org/docs/api_reference/module.html).
@@ -90,9 +90,10 @@ export class EmulatorOptions {
    */
   get retroarchConfig(): NostalgistOptions['retroarchConfig'] {
     const options: NostalgistOptions['retroarchConfig'] = {}
-    merge(options, getGlobalOptions().retroarchConfig, this.nostalgistOptions.retroarchConfig)
-    if (this.nostalgistOptions.volume !== undefined) {
-      options.audio_volume = volumeToDecibels(this.nostalgistOptions.volume)
+    const { retroarchConfig, volume } = this.getOptions()
+    merge(options, getGlobalOptions().retroarchConfig, retroarchConfig)
+    if (volume !== undefined) {
+      options.audio_volume = volumeToDecibels(volume)
     }
     return options
   }
@@ -103,12 +104,13 @@ export class EmulatorOptions {
    */
   get retroarchCoreConfig() {
     const options = {}
-    merge(options, getGlobalOptions().retroarchCoreConfig, this.nostalgistOptions.retroarchCoreConfig)
-    return options as typeof this.nostalgistOptions.retroarchCoreConfig
+    const { retroarchCoreConfig } = this.getOptions()
+    merge(options, getGlobalOptions().retroarchCoreConfig, retroarchCoreConfig)
+    return options as typeof retroarchCoreConfig
   }
 
   get style() {
-    const { element, style } = this.nostalgistOptions
+    const { element, style } = this.getOptions()
     const defaultAppearanceStyle: Partial<CSSStyleDeclaration> = {
       backgroundColor: 'black',
       imageRendering: 'pixelated',
@@ -131,9 +133,9 @@ export class EmulatorOptions {
     return defaultLayoutStyle
   }
 
-  private loadPromises: Promise<void>[] = []
+  private readonly cachedFields = new Set<keyof EmulatorOptions['cache']>()
 
-  private readonly nostalgistOptions: NostalgistOptions
+  private nostalgistOptions: NostalgistOptions | undefined
 
   private constructor(options: NostalgistOptions) {
     this.nostalgistOptions = options
@@ -173,12 +175,19 @@ export class EmulatorOptions {
   }
 
   async load() {
-    this.loadFromCache()
-    await Promise.all(this.loadPromises)
+    await Promise.all(this.loadFromCache())
     this.saveToCache()
   }
 
+  getOptions() {
+    if (!this.nostalgistOptions) {
+      throw new Error('the emulator has exited')
+    }
+    return this.nostalgistOptions
+  }
+
   loadFromCache() {
+    const options = this.getOptions()
     const loadPromises: Promise<void>[] = []
     const loadMethodMap = {
       bios: this.updateBios,
@@ -192,7 +201,7 @@ export class EmulatorOptions {
       const field = key as keyof typeof this.cache
       if (this.cache[field]) {
         const cache = EmulatorOptions.cacheStorage[field]
-        const cacheKey: any = this.nostalgistOptions[field]
+        const cacheKey: any = options[field]
         if (isValidCacheKey(cacheKey)) {
           const cacheValue = cache.get(cacheKey)
           if (cacheValue) {
@@ -205,33 +214,61 @@ export class EmulatorOptions {
       const promise = method.call(this)
       loadPromises.push(promise)
     }
-    this.loadPromises = loadPromises
+    return loadPromises
   }
 
   saveToCache() {
+    const options = this.getOptions()
     for (const key in this.cache) {
       const field = key as keyof typeof this.cache
       if (this.cache[field]) {
         const cache = EmulatorOptions.cacheStorage[field]
-        const cacheKey: any = this.nostalgistOptions[field]
+        const cacheKey: any = options[field]
         const cacheValue = this[field]
         if (isValidCacheKey(cacheKey) && cacheValue) {
           const writableCache: Map<unknown, EmulatorOptions[typeof field]> = cache
           writableCache.set(cacheKey, cacheValue)
+          this.cachedFields.add(field)
         }
       }
     }
   }
 
+  release() {
+    const { bios, core, rom, shader, sram, state } = this
+    const files = { bios, core: [core.js, core.wasm], rom, shader, sram: [sram], state: [state] }
+    for (const field of Object.keys(files) as (keyof typeof files)[]) {
+      if (!this.cachedFields.has(field)) {
+        for (const file of files[field]) {
+          file?.release()
+        }
+      }
+    }
+    this.bios = []
+    this.core = { name: core.name }
+    this.rom = []
+    this.shader = []
+    this.sram = undefined
+    this.state = undefined
+    this.multiDiscRom = undefined
+    this.emscriptenModule = {}
+    this.onLog = undefined
+    this.signal = undefined
+    this.waitForInteraction = undefined
+    this.nostalgistOptions = undefined
+  }
+
   async updateSRAM() {
-    if (this.nostalgistOptions.sram) {
-      this.sram = await ResolvableFile.create(this.nostalgistOptions.sram)
+    const { sram } = this.getOptions()
+    if (sram) {
+      this.sram = await ResolvableFile.create(sram)
     }
   }
 
   async updateState() {
-    if (this.nostalgistOptions.state) {
-      this.state = await ResolvableFile.create(this.nostalgistOptions.state)
+    const { state } = this.getOptions()
+    if (state) {
+      this.state = await ResolvableFile.create(state)
     }
   }
 
@@ -239,7 +276,7 @@ export class EmulatorOptions {
     if (typeof document !== 'object') {
       throw new TypeError('document must be an object')
     }
-    let { element } = this.nostalgistOptions
+    let { element } = this.getOptions()
     if (typeof element === 'string' && element) {
       const canvas = document.body.querySelector(element)
       if (!canvas) {
@@ -263,8 +300,9 @@ export class EmulatorOptions {
   }
 
   private async updateBios() {
-    const { resolveBios } = this.nostalgistOptions
-    let { bios } = this.nostalgistOptions
+    const nostalgistOptions = this.getOptions()
+    const { resolveBios } = nostalgistOptions
+    let { bios } = nostalgistOptions
     if (!bios) {
       return
     }
@@ -274,19 +312,22 @@ export class EmulatorOptions {
     }
 
     const biosFiles = Array.isArray(bios) ? bios : [bios]
+    const { signal } = this
     this.bios = await Promise.all(
       biosFiles.map((raw) =>
         ResolvableFile.create(
           typeof raw === 'string'
-            ? { raw, signal: this.signal, urlResolver: () => resolveBios(raw, this.nostalgistOptions) }
-            : { raw, signal: this.signal },
+            ? { raw, signal, urlResolver: () => resolveBios(raw, nostalgistOptions) }
+            : { raw, signal },
         ),
       ),
     )
   }
 
   private async updateCore() {
-    const { core, resolveCoreJs, resolveCoreWasm } = this.nostalgistOptions
+    const nostalgistOptions = this.getOptions()
+    const { signal } = this
+    const { core, resolveCoreJs, resolveCoreWasm } = nostalgistOptions
 
     if (typeof core === 'object' && 'js' in core && 'name' in core && 'wasm' in core) {
       const [js, wasm] = await Promise.all([ResolvableFile.create(core.js), ResolvableFile.create(core.wasm)])
@@ -298,8 +339,8 @@ export class EmulatorOptions {
       [resolveCoreJs, resolveCoreWasm].map((resolver) =>
         ResolvableFile.create({
           raw: core,
-          signal: this.signal,
-          urlResolver: () => resolver(core, this.nostalgistOptions),
+          signal,
+          urlResolver: () => resolver(core, nostalgistOptions),
         }),
       ),
     )
@@ -310,7 +351,7 @@ export class EmulatorOptions {
   }
 
   private async updateRom() {
-    let { rom } = this.nostalgistOptions
+    let { rom } = this.getOptions()
     if (!rom) {
       return
     }
@@ -341,10 +382,11 @@ export class EmulatorOptions {
   }
 
   async createResolvableFile(file: ResolvableFileInput): Promise<ResolvableFile> {
-    const { resolveRom } = this.nostalgistOptions
+    const nostalgistOptions = this.getOptions()
+    const { resolveRom } = nostalgistOptions
     const rom = await ResolvableFile.create(
       typeof file === 'string'
-        ? { raw: file, signal: this.signal, urlResolver: () => resolveRom(file, this.nostalgistOptions) }
+        ? { raw: file, signal: this.signal, urlResolver: () => resolveRom(file, nostalgistOptions) }
         : { raw: file, signal: this.signal },
     )
 
@@ -354,8 +396,9 @@ export class EmulatorOptions {
   }
 
   private async updateShader() {
-    const { resolveShader } = this.nostalgistOptions
-    let { shader } = this.nostalgistOptions
+    const nostalgistOptions = this.getOptions()
+    const { resolveShader } = nostalgistOptions
+    let { shader } = nostalgistOptions
     if (!shader) {
       return
     }
@@ -364,7 +407,7 @@ export class EmulatorOptions {
       return
     }
 
-    let rawShaderFile = await resolveShader(shader, this.nostalgistOptions)
+    let rawShaderFile = await resolveShader(shader, nostalgistOptions)
     if (!rawShaderFile) {
       return
     }

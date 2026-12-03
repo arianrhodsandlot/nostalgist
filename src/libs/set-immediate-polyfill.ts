@@ -1,6 +1,10 @@
+import { overrideProperty } from './utils.ts'
+
 const originalSetImmediate = (globalThis as any).setImmediate
 let setImmediateChannel: MessageChannel | null = null
 const setImmediateQueue: (() => void)[] = []
+let users = 0
+let restoreSetImmediate: (() => void) | undefined
 
 function immediatePolyfill(callback: (...args: any[]) => void, ...args: any[]) {
   if (typeof originalSetImmediate === 'function') {
@@ -29,14 +33,22 @@ function immediatePolyfill(callback: (...args: any[]) => void, ...args: any[]) {
 }
 
 export function installSetImmediatePolyfill() {
-  if (typeof (globalThis as any).setImmediate === 'function') {
+  const browser = globalThis as any
+  if (browser.setImmediate !== immediatePolyfill && typeof browser.setImmediate === 'function') {
     return
   }
-  ;(globalThis as any).setImmediate = immediatePolyfill
-}
-
-export function uninstallSetImmediatePolyfill() {
-  if ((globalThis as any).setImmediate === immediatePolyfill) {
-    delete (globalThis as any).setImmediate
+  if (browser.setImmediate !== immediatePolyfill) {
+    restoreSetImmediate = overrideProperty(browser, 'setImmediate', immediatePolyfill)
+    if (!restoreSetImmediate) {
+      return
+    }
+  }
+  users += 1
+  return () => {
+    users -= 1
+    if (users === 0) {
+      restoreSetImmediate?.()
+      restoreSetImmediate = undefined
+    }
   }
 }

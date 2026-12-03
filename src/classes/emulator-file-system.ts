@@ -1,7 +1,7 @@
 import { checkIsAborted, delay } from '../libs/utils.ts'
 import { vendors } from '../libs/vendors.ts'
 import type { RetroArchEmscriptenModule } from '../types/retroarch-emscripten'
-import { ResolvableFile } from './resolvable-file.ts'
+import { largeFileSize, ResolvableFile } from './resolvable-file.ts'
 
 const { ini, path } = vendors
 
@@ -113,6 +113,12 @@ export class EmulatorFileSystem {
     const fileName = path.basename(filePath)
     const resolvable = await ResolvableFile.create(fileContent)
     const buffer = await resolvable.getUint8Array()
+    // Write large files directly so MEMFS only needs its own writable copy.
+    if (buffer.byteLength >= largeFileSize) {
+      this.mkdirTree(directory)
+      FS.writeFile(filePath, buffer)
+      return
+    }
     FS.createDataFile('/', fileName, buffer, true, false)
     const encoding = 'binary'
     const data = this.readFile(fileName, encoding)
