@@ -1,18 +1,20 @@
 import { coreInfoMap } from '../constants/core-info.ts'
-import { keyboardCodeMap } from '../constants/keyboard-code-map.ts'
-import { normalizeCheat, resolveCheatTargets } from '../libs/cheats.ts'
+import { applyCheats, normalizeCheat, resolveCheatTargets, supportsCheats } from '../libs/cheats.ts'
 import { getEmscriptenModuleOverrides } from '../libs/emscripten.ts'
 import { importCoreJsAsESM } from '../libs/emulator-utils.ts'
+import { GlobalEventListeners } from '../libs/global-event-listeners.ts'
+import { updateKeyboardEventHandlers } from '../libs/keyboard-events.ts'
+import { retroarchKeyToKeyboardCode } from '../libs/keyboard.ts'
 import {
   checkIsAborted,
   delay,
   installSetImmediatePolyfill,
   padZero,
-  textEncoder,
   uninstallSetImmediatePolyfill,
   updateStyle,
 } from '../libs/utils.ts'
 import { vendors } from '../libs/vendors.ts'
+import { volumeToDecibels } from '../libs/volume.ts'
 import type { NostalgistCheatInput, NostalgistCheatTarget } from '../types/nostalgist-options.ts'
 import type { RetroArchCommand } from '../types/retroarch-command.ts'
 import type { RetroArchEmscriptenModule } from '../types/retroarch-emscripten'
@@ -21,19 +23,6 @@ import type { EmulatorOptions } from './emulator-options'
 import { largeFileSize, type ResolvableFile } from './resolvable-file.ts'
 
 const { ini, path } = vendors
-
-const interactableElements = [
-  globalThis.HTMLAnchorElement,
-  globalThis.HTMLButtonElement,
-  globalThis.HTMLDetailsElement,
-  globalThis.HTMLInputElement,
-  globalThis.HTMLSelectElement,
-  globalThis.HTMLTextAreaElement,
-].filter(Boolean)
-
-function isInteractable(element?: EventTarget | null) {
-  return element && interactableElements.some((clazz) => element instanceof clazz)
-}
 
 type GameStatus = 'initial' | 'paused' | 'running' | 'terminated'
 type EmulatorEvent = 'beforeLaunch' | 'onLaunch'
@@ -62,11 +51,12 @@ export class Emulator {
   }
   private fileSystem: EmulatorFileSystem | undefined
   private gameStatus: GameStatus = 'initial'
-  private readonly globalDOMEventListeners = new Map<EventTarget, Parameters<EventTarget['addEventListener']>[]>()
-
-  private readonly messageQueue: [Uint8Array, number][] = []
+  private readonly globalEventListeners = new GlobalEventListeners()
 
   private readonly options: EmulatorOptions
+  private pausedBeforeLaunch = false
+  private queuedBeforeLaunch = false
+  private commandReplyState: 'idle' | 'pending' | 'timedOut' = 'idle'
 
   private get coreFullName() {
     const { core } = this.options
@@ -130,7 +120,11 @@ export class Emulator {
 
   callCommand(command: string) {
     const { Module } = this.getEmscripten()
-    Module[command]?.()
+    const fn = Module[command]
+    if (typeof fn !== 'function') {
+      throw new TypeError(`this RetroArch build does not support "${command}", RetroArch v1.21.0 or later is required`)
+    }
+    fn()
   }
 
   clearCheats() {
@@ -157,7 +151,7 @@ export class Emulator {
       } catch {}
     }
     JSEvents.removeAllEventListeners()
-    this.removeGlobalDOMEventListeners()
+    this.globalEventListeners.removeAll()
     if (this.blobUrlWasm !== undefined) {
       URL.revokeObjectURL(this.blobUrlWasm)
       this.blobUrlWasm = undefined
@@ -187,6 +181,9 @@ export class Emulator {
   }
 
   getStatus() {
+    if (this.gameStatus === 'initial' && this.pausedBeforeLaunch) {
+      return 'paused'
+    }
     return this.gameStatus
   }
 
@@ -244,7 +241,7 @@ export class Emulator {
     this.clearStateFile()
     await this.fs.writeFile(this.stateFilePath, state)
     await this.fs.waitForFile(this.stateFilePath)
-    this.sendCommand('LOAD_STATE')
+    this.callCommand('_cmd_load_state')
   }
 
   on(event: EmulatorEvent, callback: (...args: unknown[]) => unknown) {
@@ -253,9 +250,14 @@ export class Emulator {
   }
 
   pause() {
-    if (this.gameStatus === 'running') {
-      this.sendCommand('PAUSE_TOGGLE')
+    if (this.gameStatus === 'initial') {
+      this.pausedBeforeLaunch = true
+      return
     }
+    if (this.gameStatus === 'terminated') {
+      return
+    }
+    this.callCommand('_cmd_pause')
     this.gameStatus = 'paused'
   }
 
@@ -297,14 +299,15 @@ export class Emulator {
   }
 
   restart() {
-    this.sendCommand('RESET')
+    this.callCommand('_cmd_reset')
     this.resume()
   }
 
   resume() {
-    if (this.gameStatus === 'paused') {
-      this.sendCommand('PAUSE_TOGGLE')
+    if (this.gameStatus === 'initial' || this.gameStatus === 'terminated') {
+      return
     }
+    this.callCommand('_cmd_unpause')
     this.gameStatus = 'running'
   }
 
@@ -318,7 +321,7 @@ export class Emulator {
 
   async saveState() {
     this.clearStateFile()
-    this.sendCommand('SAVE_STATE')
+    this.callCommand('_cmd_save_state')
     const savestateThumbnailEnable = this.options.retroarchConfig.savestate_thumbnail_enable
     let stateBuffer: ArrayBufferView<ArrayBuffer>
     let stateThumbnailBuffer: ArrayBufferView<ArrayBuffer> | undefined
@@ -339,7 +342,7 @@ export class Emulator {
   }
 
   async screenshot() {
-    this.sendCommand('SCREENSHOT')
+    this.callCommand('_cmd_take_screenshot')
     const screenshotFileName = this.guessScreenshotFileName()
     const screenshotPath = path.join(EmulatorFileSystem.screenshotsDirectory, screenshotFileName)
     const buffer = await this.fs.waitForFile(screenshotPath)
@@ -347,23 +350,29 @@ export class Emulator {
     return new Blob([buffer], { type: 'image/png' })
   }
 
-  sendCommand(msg: RetroArchCommand) {
-    const exportedCommand: Partial<Record<RetroArchCommand, string>> = {
-      LOAD_STATE: '_cmd_load_state',
-      PAUSE_TOGGLE: '_cmd_toggle_pause',
-      RESET: '_cmd_reset',
-      SAVE_STATE: '_cmd_save_state',
-      SCREENSHOT: '_cmd_take_screenshot',
+  sendCommand(command: RetroArchCommand, options: { expectReply: true }): Promise<string>
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: false }): void
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }): Promise<string> | undefined
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }) {
+    if (options?.expectReply) {
+      return this.sendCommandWithReply(command)
     }
     const { Module } = this.getEmscripten()
-    if (exportedCommand[msg] && exportedCommand[msg] in Module) {
-      this.callCommand(exportedCommand[msg])
-    } else if ('EmscriptenSendCommand' in Module) {
-      Module.EmscriptenSendCommand?.(msg)
-    } else {
-      const bytes = textEncoder.encode(`${msg}\n`)
-      this.messageQueue.push([bytes, 0])
+    if (typeof Module.EmscriptenSendCommand !== 'function') {
+      throw new TypeError('this RetroArch build is too old, RetroArch v1.21.0 or later is required')
     }
+    Module.EmscriptenSendCommand(command)
+    this.queuedBeforeLaunch ||= this.gameStatus === 'initial'
+  }
+
+  setVolume(volume: number) {
+    const decibels = volumeToDecibels(volume)
+    const { Module } = this.getEmscripten()
+    const { _cmd_set_volume: setVolume } = Module
+    if (typeof setVolume !== 'function') {
+      throw new TypeError('this RetroArch build does not support setting volume')
+    }
+    setVolume(decibels)
   }
 
   setCheats(cheats: NostalgistCheatInput[]) {
@@ -467,27 +476,7 @@ export class Emulator {
     }
 
     const configName = `input_player${player}_${button}`
-    const key = this.cachedKeyboardCodes.get(configName)
-    if (!key || key === 'nul') {
-      return
-    }
-    const { length } = key
-    // single letters
-    if (length === 1) {
-      return `Key${key.toUpperCase()}`
-    }
-    // f1, f2, f3...
-    if (key.startsWith('f') && (length === 2 || length === 3)) {
-      return key.toUpperCase()
-    }
-    // num1, num2, num3...
-    if (length === 4 && key.startsWith('num')) {
-      return `Numpad${key.at(-1)}`
-    }
-    if (length === 7 && key.startsWith('keypad')) {
-      return `Digit${key.at(-1)}`
-    }
-    return keyboardCodeMap[key] || ''
+    return retroarchKeyToKeyboardCode(this.cachedKeyboardCodes.get(configName))
   }
 
   private guessScreenshotFileName() {
@@ -527,25 +516,11 @@ export class Emulator {
       }
     }
 
-    this.updateKeyboardEventHandlers()
+    updateKeyboardEventHandlers(this.getEmscripten().JSEvents, this.options)
 
     // cheats can only reach the core once it's running
     if (this.enabledCheats.length > 0) {
       this.syncCheats()
-    }
-  }
-
-  // Every listener is recorded with its options: RetroArch adds several of the same type, some of them capturing, and
-  // any one left behind keeps the emulator and the game alive. The canvas's are recorded too, as the canvas can outlive
-  // the emulator
-  private recordGlobalDOMEventListeners() {
-    for (const eventTarget of [globalThis, document, this.options.element]) {
-      eventTarget.addEventListener = (...args: Parameters<EventTarget['addEventListener']>) => {
-        const value = this.globalDOMEventListeners.get(eventTarget) || []
-        value.push(args)
-        this.globalDOMEventListeners.set(eventTarget, value)
-        return EventTarget.prototype.addEventListener.apply(eventTarget, args)
-      }
     }
   }
 
@@ -600,15 +575,6 @@ export class Emulator {
     }
   }
 
-  private removeGlobalDOMEventListeners() {
-    for (const [eventTarget, eventListeners] of this.globalDOMEventListeners) {
-      for (const args of eventListeners) {
-        eventTarget.removeEventListener(...args)
-      }
-    }
-    this.globalDOMEventListeners.clear()
-  }
-
   private async runEventListeners(event: EmulatorEvent) {
     const { [event]: eventListeners } = this.eventListeners
     for (const eventListener of eventListeners) {
@@ -630,23 +596,68 @@ export class Emulator {
 
     installSetImmediatePolyfill()
 
-    this.recordGlobalDOMEventListeners()
+    this.globalEventListeners.record(this.options.element)
 
     if (this.options.multiDisc) {
       this.options.multiDiscIndex = 1
     }
 
     Module.callMain(raArgs)
-    for (const [eventTarget] of this.globalDOMEventListeners) {
-      // @ts-expect-error the `addEventListener` here is the modified one attached in `recordGlobalDOMEventListeners`
-      delete eventTarget.addEventListener
-    }
+    this.globalEventListeners.restore()
 
     signal?.addEventListener('abort', () => {
       this.exit()
     })
     this.gameStatus = 'running'
+    if (this.queuedBeforeLaunch) {
+      // The native queue flag is unavailable until RetroArch initializes. An empty command wakes the queue.
+      this.sendCommand('')
+      this.queuedBeforeLaunch = false
+    }
     this.postRun()
+  }
+
+  private async sendCommandWithReply(command: RetroArchCommand) {
+    if (command.includes('\n') || command.trim() === '') {
+      throw new TypeError('expectReply requires a single command')
+    }
+    if (this.gameStatus === 'terminated') {
+      throw new Error('the emulator has exited')
+    }
+    const { Module } = this.getEmscripten()
+    if (typeof Module.EmscriptenReceiveCommandReply !== 'function') {
+      throw new TypeError('this RetroArch build does not support command replies')
+    }
+    const receiveReply = Module.EmscriptenReceiveCommandReply.bind(Module)
+    if (this.commandReplyState === 'pending') {
+      throw new Error('a RetroArch command is already awaiting a reply')
+    }
+    if (this.commandReplyState === 'timedOut' && receiveReply() === undefined) {
+      throw new Error('the timed-out RetroArch command has not replied yet')
+    }
+
+    this.commandReplyState = 'idle'
+    this.sendCommand(command)
+    this.commandReplyState = 'pending'
+    const deadline = performance.now() + 1000
+    try {
+      while (performance.now() < deadline) {
+        if (this.getStatus() === 'terminated') {
+          throw new Error('the emulator exited while awaiting a command reply')
+        }
+        const reply = receiveReply()
+        if (reply !== undefined) {
+          this.commandReplyState = 'idle'
+          return reply.replace(/\r?\n$/u, '')
+        }
+        await delay(16)
+      }
+      throw new Error('timed out waiting for a RetroArch command reply')
+    } finally {
+      if (this.commandReplyState === 'pending') {
+        this.commandReplyState = 'timedOut'
+      }
+    }
   }
 
   private setCheatsEnabled(target: NostalgistCheatTarget, enabled: boolean) {
@@ -701,11 +712,6 @@ export class Emulator {
       },
     }
     const initialModule = getEmscriptenModuleOverrides(moduleOptions, { onLog })
-    initialModule.preRun?.push(() => {
-      if (typeof initialModule.FS.init === 'function') {
-        initialModule.FS.init(() => this.stdin())
-      }
-    })
 
     const { getEmscripten } = await importCoreJsAsESM(core)
     checkIsAborted(this.options.signal)
@@ -756,69 +762,13 @@ export class Emulator {
   private async setupRaConfigFiles() {
     await this.fs.writeIni(EmulatorFileSystem.configPath, this.options.retroarchConfig)
     await this.fs.writeIni(EmulatorFileSystem.coreConfigPath, this.options.retroarchCoreConfig)
-    await this.setupRaShaderFiles()
+    await this.fs.writeShaderFiles(this.options.shader)
   }
 
-  private async setupRaShaderFiles() {
-    const { shader } = this.options
-    if (shader.length === 0) {
-      return
-    }
-    const glslpFiles = shader.filter((file) => file.name.endsWith('.glslp'))
-    if (glslpFiles.length === 0) {
-      return
-    }
-
-    for (const { name } of shader) {
-      if (!name) {
-        throw new Error('file name is required for shader')
-      }
-    }
-
-    const globalGlslpContent = glslpFiles
-      .map((file) => `#reference "${path.join(EmulatorFileSystem.shaderDirectory, file.name)}"`)
-      .join('\n')
-
-    await this.fs.writeFile(path.join(EmulatorFileSystem.configDirectory, 'global.glslp'), globalGlslpContent)
-
-    await Promise.all(
-      shader.map(async (resolvable) => {
-        const directory =
-          resolvable.extension === '.glslp'
-            ? EmulatorFileSystem.shaderDirectory
-            : path.join(EmulatorFileSystem.shaderDirectory, 'shaders')
-        await this.fs.writeFile(path.join(directory, resolvable.name), resolvable)
-      }),
-    )
-  }
-
-  // copied from https://github.com/libretro/RetroArch/pull/15017
-  private stdin() {
-    const { messageQueue } = this
-    // Return ASCII code of character, or null if no input
-    while (messageQueue.length > 0) {
-      const msg = messageQueue[0][0]
-      const index = messageQueue[0][1]
-      if (index >= msg.length) {
-        messageQueue.shift()
-      } else {
-        messageQueue[0][1] = index + 1
-        // assumption: msg is a uint8array
-        return msg[index]
-      }
-    }
-    return null
-  }
-
-  /**
-   * Rebuilds RetroArch's cheat list so that it contains exactly the enabled cheats.
-   * Rebuilding, instead of toggling individual cheats, keeps `this.options.cheats` the only source of truth,
-   * and avoids `cmd_cheat_toggle_index`, which flips a cheat's state rather than setting it.
-   */
   private syncCheats() {
     const { Module } = this.getEmscripten()
     // cores built before RetroArch v1.21.0 do not expose the cheat functions at all
-    if (!('_cmd_cheat_realloc' in Module)) {
+    if (!supportsCheats(Module)) {
       return false
     }
     // RetroArch is not ready to receive cheats until its main loop runs, and applying them any earlier
@@ -826,71 +776,7 @@ export class Emulator {
     if (this.gameStatus === 'initial') {
       return true
     }
-    const {
-      _cmd_cheat_apply_cheats: applyCheats,
-      _cmd_cheat_realloc: realloc,
-      _cmd_cheat_set_code: setCode,
-      _free: free,
-    } = Module
-    const { enabledCheats } = this
-
-    // shrinking keeps the remaining slots, so everything is released first to avoid leaving a stale cheat behind
-    realloc(0)
-    // `cmd_cheat_apply_cheats` returns early while the list is empty, so a slot is needed for it to reset the core
-    realloc(Math.max(enabledCheats.length, 1))
-
-    for (const [index, { code }] of enabledCheats.entries()) {
-      const pointer = Module.stringToNewUTF8(code)
-      // the code is copied by RetroArch, so the pointer can be released right away
-      setCode(index, pointer)
-      free(pointer)
-    }
-
-    applyCheats()
-
-    if (enabledCheats.length === 0) {
-      realloc(0)
-    }
-
+    applyCheats(Module, this.enabledCheats)
     return true
-  }
-
-  private updateKeyboardEventHandlers() {
-    const { JSEvents } = this.getEmscripten()
-    const { element, respondToGlobalEvents } = this.options
-    if (!respondToGlobalEvents) {
-      if (!element.getAttribute('tabindex')) {
-        element.tabIndex = -1
-      }
-      element.focus()
-      element.addEventListener('click', () => {
-        element.focus()
-      })
-    }
-
-    // Emscripten module may register keyboard events to document or canvas.
-    // Versions before 1.16.0 will use document while newer versions will use canvas.
-    // Let's modify the default event liseners as needed
-    const keyboardEvents = new Set(['keydown', 'keypress', 'keyup'])
-    const globalKeyboardEventHandlers = JSEvents.eventHandlers.filter(
-      ({ eventTypeString, target }: { eventTypeString: string; target: Document | Element }) =>
-        keyboardEvents.has(eventTypeString) && (target === document || target === element),
-    )
-    for (const globalKeyboardEventHandler of globalKeyboardEventHandlers) {
-      const { eventTypeString, handlerFunc, target } = globalKeyboardEventHandler
-      JSEvents.registerOrRemoveHandler({ eventTypeString, target })
-      JSEvents.registerOrRemoveHandler({
-        ...globalKeyboardEventHandler,
-        handlerFunc: (...args: [KeyboardEvent]) => {
-          const [event] = args
-          const target = event?.target
-          const isValidEmulatorInput = respondToGlobalEvents ? !isInteractable(target) : target === element
-          if (isValidEmulatorInput) {
-            handlerFunc(...args)
-          }
-        },
-        target: respondToGlobalEvents ? document : element,
-      })
-    }
   }
 }

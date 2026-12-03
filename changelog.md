@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pass `{ expectReply: true }` to `sendCommand` to await a RetroArch reply.
+- `sendCommand` now autocompletes commands such as `SHOW_MSG`, `SET_SHADER` and `LOAD_STATE_SLOT` with arguments, along with `SAVE_FILES`, `LOAD_FILES`, `SHADER_TOGGLE`, `FPS_TOGGLE` and menu controls.
+
+### Changed
+
+- `sendCommand` now queues every command for RetroArch's runloop.
+- Removed `MOVIE_RECORD_TOGGLE` and `NETPLAY_FLIP` from autocomplete because RetroArch does not recognize them as command strings.
+
+- Custom cores now require RetroArch v1.21.0 or later. Older builds export only a handful of frontend functions.
+- `restart()` now resumes a paused game, and calling `pause()` on an already-paused game sends another pause command.
+
+### Fixed
+
+- `pause()` and `resume()` are idempotent, even when RetroArch's pause state differs from Nostalgist's recorded status.
+- A missing `_cmd_*` export invoked directly now throws immediately. For example, `saveSRAM()` reports a missing `_cmd_savefiles` instead of waiting for a file-system timeout.
+
+### Removed
+
+- Removed the legacy stdin command transport and stopped enabling `stdin_cmd_enable` by default.
+
 ## [0.23.0] - 2026-10-10
 
 ### Added

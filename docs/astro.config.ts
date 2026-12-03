@@ -96,6 +96,7 @@ gtag('config', 'G-E6387HS8V0');
                 { label: 'resume', link: '/apis/resume' },
                 { label: 'exit', link: '/apis/exit' },
                 { label: 'resize', link: '/apis/resize' },
+                { label: 'setVolume', link: '/apis/set-volume' },
                 { label: 'press', link: '/apis/press' },
                 { label: 'screenshot', link: '/apis/screenshot' },
                 { label: 'getStatus', link: '/apis/get-status' },

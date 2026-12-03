@@ -1,5 +1,6 @@
 import type { Nostalgist as Nostalgist_ } from '../src/index.ts'
 import { testSRAMDataUrl, testSRAMRomUrl, testStateDataUrl } from './constants.ts'
+import { createToneRom } from './tone.ts'
 
 let Nostalgist: typeof Nostalgist_
 let nostalgist: Nostalgist_
@@ -7,16 +8,19 @@ let state: { state: Blob }
 let sram: Blob
 
 const cdnBaseUrl = 'https://cdn.jsdelivr.net/gh'
-const useLegacyCore = location.search.includes('legacy')
 const coreRepo = 'arianrhodsandlot/retroarch-emscripten-build'
 const nesRomRepo = 'retrobrews/nes-games'
-const coreVersion = useLegacyCore ? 'v1.16.0' : 'v1.22.0'
+const coreVersion = 'v1.22.0'
 const coreDirectory = 'retroarch'
 
 const handlers = {
   static: {
     async nes() {
       nostalgist = await Nostalgist.nes('pong1k.nes')
+    },
+
+    async prepareNes() {
+      nostalgist = await Nostalgist.prepare({ core: 'fceumm', rom: 'pong1k.nes' })
     },
 
     async megadrive() {
@@ -165,9 +169,25 @@ const handlers = {
         rom: 'pong1k.nes',
       })
     },
+
+    async launchWithTone() {
+      nostalgist = await Nostalgist.nes({
+        rom: { fileContent: createToneRom(), fileName: 'tone.nes' },
+        volume: 1,
+      })
+    },
   },
 
   instance: {
+    async start() {
+      await nostalgist.start()
+    },
+
+    async getCommandReply() {
+      const version = await nostalgist.sendCommand('VERSION', { expectReply: true })
+      console.info(`RetroArch version ${version}`)
+    },
+
     async saveState() {
       state = await nostalgist.saveState()
       console.info(state)
@@ -202,6 +222,12 @@ const handlers = {
     resize() {
       nostalgist.resize({ height: 400, width: 400 })
     },
+
+    setVolume1: setVolume(1),
+
+    'setVolume0.5': setVolume(0.5),
+
+    setVolume0: setVolume(0),
 
     async pressA() {
       await nostalgist.press('a')
@@ -245,6 +271,13 @@ async function fetchArrayBuffer(input) {
   return await response.arrayBuffer()
 }
 
+function setVolume(volume: number) {
+  return () => {
+    nostalgist.setVolume(volume)
+    console.info(`setVolume(${volume})`)
+  }
+}
+
 function renderButtons() {
   const [staticTitle, instanceTitle] = document.querySelectorAll('h3')
   staticTitle.insertAdjacentHTML(
@@ -272,17 +305,6 @@ export function activate(mod: typeof Nostalgist_) {
       position: 'static',
       width: '800px',
     },
-  }
-
-  if (location.search.includes('legacy')) {
-    Object.assign(nostalgistConfig, {
-      resolveCoreJs(core) {
-        return `${cdnBaseUrl}/${coreRepo}@${coreVersion}/${coreDirectory}/${core}_libretro.js`
-      },
-      resolveCoreWasm(core) {
-        return `${cdnBaseUrl}/${coreRepo}@${coreVersion}/${coreDirectory}/${core}_libretro.wasm`
-      },
-    } satisfies NostalgistOptionsPartial)
   }
 
   Nostalgist = mod

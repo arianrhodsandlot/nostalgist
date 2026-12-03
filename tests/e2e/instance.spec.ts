@@ -1,22 +1,26 @@
 import { expect, test } from '@playwright/test'
+import { getAmplitude, launchWithTone } from './audio.ts'
 
-test.describe('instance methods with retroarch legacy', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/?e2e-legacy')
-  })
-
-  tests()
-})
-
-test.describe('instance methods with retroarch esm', () => {
+test.describe('instance methods', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/?e2e')
   })
 
-  tests()
-})
+  test('processes commands queued before start', async ({ page }) => {
+    const prepare = page.getByRole('button', { exact: true, name: 'prepareNes' })
+    await prepare.click()
+    await expect(prepare).toBeEnabled({ timeout: 15_000 })
 
-function tests() {
+    const [reply] = await Promise.all([
+      page.waitForEvent('console', (message) => message.text().startsWith('RetroArch version ')),
+      (async () => {
+        await page.getByRole('button', { exact: true, name: 'getCommandReply' }).click()
+        await page.getByRole('button', { exact: true, name: 'start' }).click()
+      })(),
+    ])
+    expect(reply.text()).toMatch(/^RetroArch version \d+\.\d+\.\d+$/u)
+  })
+
   test('save state', async ({ page }) => {
     const canvas = page.locator('#canvas')
     await expect(canvas).not.toBeAttached()
@@ -61,16 +65,16 @@ function tests() {
 
     await page.getByText('nes', { exact: true }).click()
     await page.waitForLoadState('networkidle')
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(1000)
 
     await expect(canvas).toHaveScreenshot('restart-pristine.png')
 
-    await canvas.press('Enter', { delay: 500 })
+    await canvas.press('Enter', { delay: 1000 })
     await expect(canvas).not.toHaveScreenshot('restart-pristine.png')
 
     await page.getByText('restart', { exact: true }).click()
 
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(1000)
     await expect(canvas).toHaveScreenshot('restart-pristine.png')
   })
 
@@ -177,9 +181,9 @@ function tests() {
   test('save sram', async ({ page }) => {
     const canvas = page.locator('#canvas')
 
-    async function pressAndWait(key: string) {
+    async function pressAndWait(key: string, wait = 500) {
       await page.keyboard.press(key, { delay: 100 })
-      await page.waitForTimeout(500)
+      await page.waitForTimeout(wait)
     }
 
     await page.getByText('launchROMSupportsSRAM', { exact: true }).click()
@@ -210,8 +214,26 @@ function tests() {
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(1500)
 
-    await pressAndWait('Enter')
+    await pressAndWait('Enter', 1000)
     await expect(canvas).toHaveScreenshot('save-sram.png')
+  })
+
+  test('set volume', async ({ page }) => {
+    await launchWithTone(page)
+    await expect.poll(() => getAmplitude(page)).toBeGreaterThan(0.01)
+    const fullAmplitude = await getAmplitude(page)
+
+    await page.getByText('setVolume0.5', { exact: true }).click()
+    await expect.poll(async () => (await getAmplitude(page)) / fullAmplitude).toBeGreaterThan(0.45)
+    await expect.poll(async () => (await getAmplitude(page)) / fullAmplitude).toBeLessThan(0.55)
+
+    await page.getByText('setVolume0', { exact: true }).click()
+    await expect.poll(() => getAmplitude(page)).toBe(0)
+
+    await page.getByText('setVolume1', { exact: true }).click()
+    await expect.poll(() => getAmplitude(page)).toBeGreaterThan(0.01)
+
+    await page.getByText('exit', { exact: true }).click()
   })
 
   test('get status', async ({ page }) => {
@@ -235,4 +257,4 @@ function tests() {
       )
     }
   })
-}
+})

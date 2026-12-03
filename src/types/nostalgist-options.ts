@@ -67,6 +67,12 @@ export type NostalgistLogHandler = (event: NostalgistLogEvent) => void
 
 export interface NostalgistOptions {
   /**
+   * Linear audio gain from 0 (silence) to 1 (original volume).
+   * Overrides `retroarchConfig.audio_volume` when specified.
+   */
+  volume?: number
+
+  /**
    * The canvas element to use.
    * @defaultValue '' an empty string
    */

@@ -70,6 +70,14 @@ const nostalgist = await Nostalgist.launch({
   **type:** `Object`
 
   This argument describes how the emulator and game will be launched.
+  - #### `volume`
+
+    **type:** `number`
+
+    Linear audio gain from `0` (silence) to `1` (original volume). For example, `0.5` halves the signal amplitude. Invalid values throw a `RangeError`.
+
+    When specified, this overrides `retroarchConfig.audio_volume`, which uses decibels. When omitted, RetroArch's configured volume is preserved (normally `0 dB`, equivalent to `volume: 1`). Change the volume after launch with [`setVolume`](/apis/set-volume/).
+
   - #### `element`
 
     **type:** `string | HTMLCanvasElement` **default:** an empty string `''`

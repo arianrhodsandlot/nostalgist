@@ -645,9 +645,7 @@ export class Nostalgist {
   }
 
   /**
-   * Send a command to RetroArch.
-   * The commands are listed here: https://docs.libretro.com/development/retroarch/network-control-interface/#commands .
-   * But not all of them are supported inside a browser.
+   * Queue a command for the RetroArch runloop. Set `expectReply` to await a reply as a string.
    *
    * @see {@link https://nostalgist.js.org/apis/send-command/}
    *
@@ -658,9 +656,20 @@ export class Nostalgist {
    * nostalgist.sendCommand('FAST_FORWARD')
    * ```
    */
-  sendCommand(command: RetroArchCommand) {
+  sendCommand(command: RetroArchCommand, options: { expectReply: true }): Promise<string>
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: false }): void
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }): Promise<string> | undefined
+  sendCommand(command: RetroArchCommand, options?: { expectReply?: boolean }) {
     const emulator = this.getEmulator()
-    return emulator.sendCommand(command)
+    return emulator.sendCommand(command, options)
+  }
+
+  /**
+   * Set the running emulator's linear audio gain from 0 (silence) to 1 (original volume).
+   * @see {@link https://nostalgist.js.org/apis/set-volume/}
+   */
+  setVolume(volume: number) {
+    this.getEmulator().setVolume(volume)
   }
 
   /**

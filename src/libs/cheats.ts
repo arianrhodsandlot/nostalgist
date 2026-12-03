@@ -1,4 +1,5 @@
 import type { NostalgistCheat, NostalgistCheatInput, NostalgistCheatTarget } from '../types/nostalgist-options.ts'
+import type { RetroArchEmscriptenModule } from '../types/retroarch-emscripten.ts'
 import { vendors } from './vendors.ts'
 
 const { ini } = vendors
@@ -66,4 +67,41 @@ export function resolveCheatTargets(cheats: NostalgistCheat[], target: Nostalgis
     return byDescription
   }
   return cheats.flatMap((cheat, index) => (cheat.code === target ? [index] : []))
+}
+
+/** Whether the core exposes the cheat functions, which only cores built from RetroArch v1.21.0 or later do. */
+export function supportsCheats(Module: RetroArchEmscriptenModule) {
+  return '_cmd_cheat_realloc' in Module
+}
+
+/**
+ * Rebuilds RetroArch's cheat list so that it contains exactly the given cheats.
+ * Rebuilding, instead of toggling individual cheats, keeps the caller's cheat list the only source of truth,
+ * and avoids `cmd_cheat_toggle_index`, which flips a cheat's state rather than setting it.
+ */
+export function applyCheats(Module: RetroArchEmscriptenModule, cheats: NostalgistCheat[]) {
+  const {
+    _cmd_cheat_apply_cheats: applyCheatsToCore,
+    _cmd_cheat_realloc: realloc,
+    _cmd_cheat_set_code: setCode,
+    _free: free,
+  } = Module
+
+  // shrinking keeps the remaining slots, so everything is released first to avoid leaving a stale cheat behind
+  realloc(0)
+  // `cmd_cheat_apply_cheats` returns early while the list is empty, so a slot is needed for it to reset the core
+  realloc(Math.max(cheats.length, 1))
+
+  for (const [index, { code }] of cheats.entries()) {
+    const pointer = Module.stringToNewUTF8(code)
+    // the code is copied by RetroArch, so the pointer can be released right away
+    setCode(index, pointer)
+    free(pointer)
+  }
+
+  applyCheatsToCore()
+
+  if (cheats.length === 0) {
+    realloc(0)
+  }
 }

@@ -2,7 +2,7 @@
 title: restart
 ---
 
-Restart the current running game.
+Restart the current game. If the game is paused, it resumes after the reset.
 
 ## Usage
 

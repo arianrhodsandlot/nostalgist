@@ -4,6 +4,8 @@ title: getStatus
 
 Get the current status of the emulator instance.
 
+This status reflects Nostalgist's own actions, so pausing through RetroArch's menu leaves it unchanged and `pause()` and `resume()` work independently of it.
+
 ## Since
 
 `0.14.0`
