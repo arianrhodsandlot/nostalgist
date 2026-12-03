@@ -54,18 +54,34 @@ await describe('pause and resume', async () => {
 
   await test('leaves a terminated emulator alone', (t: TestContext) => {
     const emulator = createRunningEmulator()
-    const getEmscripten = t.mock.method(emulator, 'getEmscripten', () => ({
-      exit: t.mock.fn(),
-      JSEvents: { removeAllEventListeners: t.mock.fn() },
-    }))
-    emulator.exit()
-    getEmscripten.mock.mockImplementation(() => {
+    t.mock.method(emulator, 'getEmscripten', () => {
       throw new Error('RetroArch has exited')
     })
+    emulator.exit()
 
     emulator.pause()
     emulator.resume()
     t.assert.strictEqual(emulator.getStatus(), 'terminated')
+  })
+
+  await test('tears down an acquired runtime once even if exit re-enters', (t: TestContext) => {
+    const emulator = createRunningEmulator()
+    const exit = t.mock.fn(() => emulator.exit())
+    const freeAudio = t.mock.fn()
+    const freeBrowser = t.mock.fn()
+    const removeAllEventListeners = t.mock.fn()
+    Object.assign(emulator, {
+      emscripten: { exit, freeAudio, freeBrowser, JSEvents: { removeAllEventListeners } },
+      mainInvoked: true,
+    })
+
+    emulator.exit()
+    emulator.exit()
+
+    for (const cleanup of [exit, freeAudio, freeBrowser, removeAllEventListeners]) {
+      t.assert.strictEqual(cleanup.mock.callCount(), 1)
+    }
+    t.assert.throws(() => emulator.getEmscripten(), /the emulator has exited/u)
   })
 
   await test('callCommand validates the export and calls it when present', (t: TestContext) => {

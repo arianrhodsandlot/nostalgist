@@ -12,7 +12,7 @@ import { vendors } from '../libs/vendors.ts'
 const { path } = vendors
 
 /**
- * Files of this size or larger (games, BIOS files, states) are handled so that only one copy of them is kept in memory.
+ * Files of this size or larger (games, BIOS files, states) are loaded without intermediate copies where possible.
  */
 export const largeFileSize = 1024 * 1024
 
@@ -117,12 +117,12 @@ export class ResolvableFile {
   private blob: Blob | undefined
   private readonly blobType: string = 'application/octet-stream'
   private objectUrl?: string | undefined
-  private readonly raw: unknown
-  private readonly signal: AbortSignal | undefined
+  private raw: unknown
+  private signal: AbortSignal | undefined
   private text: string | undefined
   private uint8Array: Uint8Array | undefined
 
-  private readonly urlResolver?: ((resolvable: ResolvableFile) => unknown) | undefined
+  private urlResolver?: ((resolvable: ResolvableFile) => unknown) | undefined
 
   constructor({ blobType, name, raw, signal, urlResolver }: ResolvableFileConstructorParameters) {
     this.raw = raw
@@ -218,12 +218,18 @@ export class ResolvableFile {
   }
 
   private async load() {
-    const result: any = await getResult(this.urlResolver ? this.urlResolver(this) : this.raw)
-    if (typeof result === 'object' && 'fileContent' in result && 'fileName' in result) {
-      const [fileName, fileContent] = await Promise.all([getResult(result.fileName), getResult(result.fileContent)])
-      await this.loadContent({ fileContent, fileName })
-    } else {
-      await this.loadContent(result)
+    try {
+      const result: any = await getResult(this.urlResolver ? this.urlResolver(this) : this.raw)
+      if (typeof result === 'object' && 'fileContent' in result && 'fileName' in result) {
+        const [fileName, fileContent] = await Promise.all([getResult(result.fileName), getResult(result.fileContent)])
+        await this.loadContent({ fileContent, fileName })
+      } else {
+        await this.loadContent(result)
+      }
+    } finally {
+      this.raw = undefined
+      this.signal = undefined
+      this.urlResolver = undefined
     }
   }
 

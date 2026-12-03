@@ -1,7 +1,4 @@
-import { uninstallSetImmediatePolyfill } from './set-immediate-polyfill.ts'
 import { vendors } from './vendors.ts'
-
-export { installSetImmediatePolyfill, uninstallSetImmediatePolyfill } from './set-immediate-polyfill.ts'
 
 const { path } = vendors
 
@@ -105,9 +102,49 @@ export function merge(target: any, ...sources: any[]) {
   }
 }
 
+function sameDescriptor(left: PropertyDescriptor | undefined, right: PropertyDescriptor | undefined) {
+  return (
+    left?.configurable === right?.configurable &&
+    left?.enumerable === right?.enumerable &&
+    left?.writable === right?.writable &&
+    left?.get === right?.get &&
+    left?.set === right?.set &&
+    Object.is(left?.value, right?.value)
+  )
+}
+
+export function restoreProperty(target: object, key: PropertyKey, previous: PropertyDescriptor | undefined) {
+  const installed = Object.getOwnPropertyDescriptor(target, key)
+  if (sameDescriptor(previous, installed)) {
+    return
+  }
+  return () => {
+    if (sameDescriptor(Object.getOwnPropertyDescriptor(target, key), installed)) {
+      if (previous) {
+        Reflect.defineProperty(target, key, previous)
+      } else {
+        Reflect.deleteProperty(target, key)
+      }
+    }
+  }
+}
+
+export function overrideProperty(target: object, key: PropertyKey, value: unknown) {
+  const previous = Object.getOwnPropertyDescriptor(target, key)
+  if (
+    Reflect.defineProperty(target, key, {
+      configurable: previous?.configurable ?? true,
+      enumerable: previous?.enumerable ?? true,
+      value,
+      writable: true,
+    })
+  ) {
+    return restoreProperty(target, key, previous)
+  }
+}
+
 export function checkIsAborted(signal: AbortSignal | undefined) {
   if (signal?.aborted) {
-    uninstallSetImmediatePolyfill()
     throw new Error('Launch aborted')
   }
 }

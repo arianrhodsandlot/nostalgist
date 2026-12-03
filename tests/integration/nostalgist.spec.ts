@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, test, type TestContext } from 'node:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { ResolvableFile } from '../../src/classes/resolvable-file.ts'
 import { Nostalgist } from '../../src/index.ts'
 import type { NostalgistLogEvent } from '../../src/types/nostalgist-options.ts'
 
@@ -294,5 +295,53 @@ await describe('nostalgist', async () => {
 
     const emulatorOptions = nostalgist.getEmulatorOptions()
     t.assert.strictEqual(emulatorOptions.onLog, onLog)
+  })
+
+  await test('reuses cached core and BIOS files after clearing their loaders', async (t: TestContext) => {
+    t.after(() => Nostalgist.clearCache())
+    const resolveCoreJs = t.mock.fn(() => new Blob(['core']))
+    const resolveCoreWasm = t.mock.fn(() => Uint8Array.of(1))
+    const resolveBios = t.mock.fn(() => Uint8Array.of(2))
+    const options = {
+      bios: 'bios.bin',
+      cache: { bios: true, core: true },
+      core: 'cached-core',
+      resolveBios,
+      resolveCoreJs,
+      resolveCoreWasm,
+    }
+    const first = await Nostalgist.launch({ ...options, rom: Uint8Array.of(3) })
+    const second = await Nostalgist.launch({ ...options, rom: Uint8Array.of(4) })
+    const { bios, core } = first.getEmulatorOptions()
+    t.assert.strictEqual(second.getEmulatorOptions().core, core)
+    t.assert.strictEqual(second.getEmulatorOptions().bios, bios)
+    for (const resolve of [resolveBios, resolveCoreJs, resolveCoreWasm]) {
+      t.assert.strictEqual(resolve.mock.callCount(), 1)
+    }
+    for (const file of [core.js, core.wasm, ...bios]) {
+      t.assert.ok(file)
+      t.assert.strictEqual(Reflect.get(file, 'urlResolver'), undefined)
+      t.assert.strictEqual(Reflect.get(file, 'raw'), undefined)
+      t.assert.ok(file.getBlob().size > 0)
+    }
+  })
+
+  await test('clears input and resolver references when file loading fails', async (t: TestContext) => {
+    let failedFile: ResolvableFile | undefined
+    await t.assert.rejects(
+      ResolvableFile.create({
+        raw: new Uint8Array(1),
+        signal: new AbortController().signal,
+        urlResolver(file) {
+          failedFile = file as ResolvableFile
+          throw new Error('failed to resolve')
+        },
+      }),
+      /failed to resolve/u,
+    )
+    t.assert.ok(failedFile)
+    for (const field of ['raw', 'signal', 'urlResolver']) {
+      t.assert.strictEqual(Reflect.get(failedFile, field), undefined)
+    }
   })
 })

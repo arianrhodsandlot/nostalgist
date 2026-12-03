@@ -113,11 +113,10 @@ export class EmulatorFileSystem {
     const fileName = path.basename(filePath)
     const resolvable = await ResolvableFile.create(fileContent)
     const buffer = await resolvable.getUint8Array()
-    // A large file (a game, a BIOS file or a state) is handed to the file system as it is, which lets it keep the
-    // buffer instead of copying it. Going through a temporary file as below would make about three copies of it
+    // Write large files directly so MEMFS only needs its own writable copy.
     if (buffer.byteLength >= largeFileSize) {
       this.mkdirTree(directory)
-      FS.writeFile(filePath, buffer, { canOwn: true })
+      FS.writeFile(filePath, buffer)
       return
     }
     FS.createDataFile('/', fileName, buffer, true, false)

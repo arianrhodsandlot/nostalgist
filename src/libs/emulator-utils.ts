@@ -1,4 +1,41 @@
 import { ResolvableFile } from '../classes/resolvable-file.ts'
+import { overrideProperty, restoreProperty } from './utils.ts'
+
+export function recordCanvasChanges(canvas: HTMLCanvasElement, restorers: (() => void)[]) {
+  const properties = ['getContext', 'getContextSafariWebGL2Fixed', 'GLctxObject'] as const
+  const previous = properties.map((key) => Object.getOwnPropertyDescriptor(canvas, key))
+  const { getContext } = canvas
+  const contexts = new Map<object, PropertyDescriptorMap>()
+  let recording = true
+  function trackContext(this: HTMLCanvasElement, ...args: Parameters<typeof getContext>) {
+    const context = Reflect.apply(getContext, this, args)
+    if (recording && context && !contexts.has(context)) {
+      contexts.set(context, Object.getOwnPropertyDescriptors(context))
+    }
+    return context
+  }
+  const restoreRecorder = overrideProperty(canvas, 'getContext', trackContext)
+
+  return () => {
+    recording = false
+    restoreRecorder?.()
+    for (const [index, key] of properties.entries()) {
+      const restore = restoreProperty(canvas, key, previous[index])
+      if (restore) {
+        restorers.push(restore)
+      }
+    }
+    for (const [context, descriptors] of contexts) {
+      for (const key of Reflect.ownKeys(context)) {
+        const restore = restoreProperty(context, key, Object.hasOwn(descriptors, key) ? descriptors[key] : undefined)
+        if (restore) {
+          restorers.push(restore)
+        }
+      }
+    }
+    contexts.clear()
+  }
+}
 
 // RetroArch's own clean-up of its sound and of what it set up in the page (listeners, observers and timers), which the
 // emulator calls when it exits. Shutting RetroArch down with `_emscripten_force_exit` skips them, and whatever they

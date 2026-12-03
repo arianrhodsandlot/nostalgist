@@ -21,13 +21,10 @@ export class Nostalgist {
   static readonly vendors = vendors
 
   private emulator: Emulator | undefined
-  private emulatorOptions: EmulatorOptions | undefined
-  private readonly options: NostalgistOptions
+  private readonly emulatorOptions: EmulatorOptions
 
-  private constructor(options: NostalgistLaunchOptions) {
-    const mergedOptions = {} as unknown as NostalgistOptions
-    merge(mergedOptions, getGlobalOptions(), options)
-    this.options = mergedOptions
+  private constructor(emulatorOptions: EmulatorOptions) {
+    this.emulatorOptions = emulatorOptions
   }
 
   static clearCache() {
@@ -131,7 +128,9 @@ export class Nostalgist {
    * ```
    */
   static async launch(options: NostalgistLaunchOptions) {
-    const nostalgist = new Nostalgist(options)
+    const mergedOptions = {} as NostalgistOptions
+    merge(mergedOptions, getGlobalOptions(), options)
+    const nostalgist = new Nostalgist(await EmulatorOptions.create(mergedOptions))
     await nostalgist.load()
     return nostalgist
   }
@@ -159,9 +158,7 @@ export class Nostalgist {
   }
 
   static async prepare(options: NostalgistLaunchOptions) {
-    const nostalgist = new Nostalgist({ ...options, runEmulatorManually: true })
-    await nostalgist.load()
-    return nostalgist
+    return await Nostalgist.launch({ ...options, runEmulatorManually: true })
   }
 
   /**
@@ -291,8 +288,8 @@ export class Nostalgist {
    * ```
    */
   exit({ removeCanvas = true }: { removeCanvas?: boolean } = {}) {
-    this.getEmulator().exit()
-    if (removeCanvas) {
+    const emulator = this.getEmulator()
+    if (emulator.exit() && removeCanvas) {
       this.getCanvas().remove()
     }
   }
@@ -369,14 +366,11 @@ export class Nostalgist {
   }
 
   getEmulatorOptions() {
-    if (!this.emulatorOptions) {
-      throw new Error('emulator options are not ready')
-    }
     return this.emulatorOptions
   }
 
   getOptions() {
-    return this.options
+    return this.getEmulatorOptions().getOptions()
   }
 
   /**
@@ -726,16 +720,16 @@ export class Nostalgist {
    * Load options and then launch corresponding emulator if should
    */
   private async load(): Promise<void> {
-    this.emulatorOptions = await EmulatorOptions.create(this.options)
-    checkIsAborted(this.options.signal)
+    const { runEmulatorManually, setupEmulatorManually, signal } = this.getOptions()
+    checkIsAborted(signal)
 
-    if (this.options.setupEmulatorManually) {
+    if (setupEmulatorManually) {
       return
     }
 
     await this.setupEmulator()
 
-    if (this.options.runEmulatorManually) {
+    if (runEmulatorManually) {
       return
     }
 
@@ -746,8 +740,8 @@ export class Nostalgist {
     const emulatorOptions = this.getEmulatorOptions()
     this.emulator = new Emulator(emulatorOptions)
     this.emulator
-      .on('onLaunch', () => this.options.onLaunch?.(this))
-      .on('beforeLaunch', () => this.options.beforeLaunch?.(this))
+      .on('onLaunch', () => this.getOptions().onLaunch?.(this))
+      .on('beforeLaunch', () => this.getOptions().beforeLaunch?.(this))
     await this.emulator.setup()
   }
 }
